@@ -172,7 +172,14 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
             "base_PsfFlux",
             "base_LocalBackground"
         ]
+        bad_planes = [
+            "SAT", "STREAK", "INJECTED", "INJECTED_TEMPLATE",
+            "HIGH_VARIANCE", "SAT_TEMPLATE", "VIGNETTED", "PARTLY_VIGNETTED",
+            "SPIKE", "INEXACT_PSF", "NOT_DEBLENDED", "DETECTED", "DETECTED_NEGATIVE"
+        ]
         forcedMeasConfig = ForcedMeasurementConfig(plugins=pluginList)
+        forcedMeasConfig.plugins['base_PixelFlags'].masksFpAnywhere = bad_planes
+
         forcedMeasConfig.slots.centroid = 'base_SdssCentroid'
         forcedMeasConfig.slots.shape = None
 
