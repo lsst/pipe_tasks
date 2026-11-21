@@ -82,6 +82,14 @@ funcs:
         functor: SinglePrecisionFloatColumn
         dataset: forced_src
         args: slot_PsfFlux_instFluxErr
+    psfApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: base_PsfFlux_apCorr
+    psfApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: base_PsfFlux_apCorrErrß
     free_psfFlux:
         functor: SinglePrecisionFloatColumn
         dataset: meas
@@ -631,6 +639,14 @@ funcs:
         functor: SinglePrecisionFloatColumn
         dataset: forced_src
         args: modelfit_CModel_instFluxErr
+    cModelApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: modelfit_CModel_apCorr
+    cModelApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: modelfit_CModel_apCorrErr
     cModelFlux_inner:
         functor: SinglePrecisionFloatColumn
         dataset: forced_src
