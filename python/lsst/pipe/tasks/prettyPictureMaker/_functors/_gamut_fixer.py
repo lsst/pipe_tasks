@@ -154,7 +154,7 @@ class GamutFixer(ConfigurableAction):
             "none": "Don't fix out of gamut colors",
         },
     )
-    max_size = Field[int](doc="Maximum number of contiguous pixels that will be fixed", default=10000)
+    max_size = Field[int](doc="Maximum number of contiguous pixels that will be fixed", default=1000)
 
     def __call__(self, Lab: LABImage, xyz_whitepoint: tuple[float, float]) -> RGBImage:
         """Remap colors that fall outside an RGB color gamut back into it.
@@ -209,8 +209,14 @@ class GamutFixer(ConfigurableAction):
                         logging.debug(f"Eliminating {amount} pixels")
                         # ignore areas that are too large
                         outOfBounds[labels == index] = 0
+                try:
+                    results = skimage.restoration.inpaint_biharmonic(rgb_prime, outOfBounds, channel_axis=-1)
+                except MemoryError:
+                    logging.warn(
+                        "Biharmonic inpainting failed because of memory pressure, fallback to clipping array"
+                    )
+                    results = np.clip(rgb_prime, 0, 1)
 
-                results = skimage.restoration.inpaint_biharmonic(rgb_prime, outOfBounds, channel_axis=-1)
             case "mapping":
                 results = fixGamutOK(Lab[outOfBounds])
                 Lab[outOfBounds] = results
