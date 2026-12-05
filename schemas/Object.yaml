@@ -139,6 +139,74 @@ funcs:
         functor: SinglePrecisionFloatColumn
         dataset: forced_src
         args: ext_gaap_GaapFlux_1_15x_1_0_apCorrErr
+    # 1.5 arcsec sigma GAaP flux
+    gaap1p5Flux:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_1_5_instFlux
+    gaap1p5FluxErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_1_5_instFluxErr
+    gaap1p5ApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_1_5_apCorr
+    gaap1p5ApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_1_5_apCorrErr
+    # 2.5 arcsec sigma GAaP flux
+    gaap2p5Flux:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_2_5_instFlux
+    gaap2p5FluxErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_2_5_instFluxErr
+    gaap2p5ApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_2_5_apCorr
+    gaap2p5ApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_2_5_apCorrErr
+    # 3.0 arcsec sigma GAaP flux
+    gaap3p0Flux:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_3_0_instFlux
+    gaap3p0FluxErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_3_0_instFluxErr
+    gaap3p0ApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_3_0_apCorr
+    gaap3p0ApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_3_0_apCorrErr
+    # Optimal arcsec sigma GAaP flux
+    gaapOptimalFlux:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_Optimal_instFlux
+    gaapOptimalFluxErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_Optimal_instFluxErr
+    gaapOptimalApCorr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_Optimal_apCorr
+    gaapOptimalApCorrErr:
+        functor: SinglePrecisionFloatColumn
+        dataset: forced_src
+        args: ext_gaap_GaapFlux_1_15x_Optimal_apCorrErr
     # Taking Shape from meas
     # These pixel-coordinate versions are deprecated following RFC-1081.
     ixx:
