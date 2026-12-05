@@ -122,23 +122,6 @@ funcs:
         functor: SinglePrecisionFloatColumn
         dataset: forced_src
         args: ext_gaap_GaapFlux_1_15x_PsfFlux_apCorrErr
-    # 0.7 arcsec sigma GAaP flux
-    gaap0p7Flux:
-        functor: SinglePrecisionFloatColumn
-        dataset: forced_src
-        args: ext_gaap_GaapFlux_1_15x_0_7_instFlux
-    gaap0p7FluxErr:
-        functor: SinglePrecisionFloatColumn
-        dataset: forced_src
-        args: ext_gaap_GaapFlux_1_15x_0_7_instFluxErr
-    gaap0p7ApCorr:
-        functor: SinglePrecisionFloatColumn
-        dataset: forced_src
-        args: ext_gaap_GaapFlux_1_15x_0_7_apCorr
-    gaap0p7ApCorrErr:
-        functor: SinglePrecisionFloatColumn
-        dataset: forced_src
-        args: ext_gaap_GaapFlux_1_15x_0_7_apCorrErr
     # 1.0 arcsec sigma GAaP flux
     gaap1p0Flux:
         functor: SinglePrecisionFloatColumn
