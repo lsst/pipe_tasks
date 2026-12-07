@@ -203,10 +203,11 @@ class GamutFixer(ConfigurableAction):
             case "inpaint":
                 logging.debug("Running inpaint")
                 labels, num_features = label(outOfBounds)
-                label_counts = np.bincount(labels.ravel())[0:]
-                for index, amount in zip(range(num_features), label_counts):
-                    if amount > self.max_size:
-                        logging.debug(f"Eliminating {amount} pixels")
+                label_counts = np.bincount(labels.ravel())
+                # label 0 is the background; components are numbered 1..num_features
+                for index in range(1, num_features + 1):
+                    if label_counts[index] > self.max_size:
+                        logging.debug(f"Eliminating {label_counts[index]} pixels")
                         # ignore areas that are too large
                         outOfBounds[labels == index] = 0
                 try:

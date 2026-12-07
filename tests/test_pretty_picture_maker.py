@@ -433,7 +433,14 @@ class TestGamutFixer:
         assert np.all(result <= 1.0)
 
     def test_gamut_fixer_no_out_of_bounds(self):
-        fixer = GamutFixer(gamutMethod="inpaint")
+        """Verify the inpaint method returns in-gamut colors for small regions.
+
+        The random Lab data below always produces a single large out-of-gamut
+        region (~2400 pixels), so max_size must be large enough for the region
+        to actually be inpainted; larger regions are intentionally skipped.
+        """
+        np.random.seed(42)
+        fixer = GamutFixer(gamutMethod="inpaint", max_size=50 * 50)
         Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
         Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
         xyz_whitepoint = (0.31272, 0.32903)
@@ -443,6 +450,21 @@ class TestGamutFixer:
         assert result.shape == Lab.shape[:-1] + (3,)
         assert np.all(result >= 0.0)
         assert np.all(result <= 1.0)
+
+    def test_gamut_fixer_skips_large_regions(self):
+        """Verify regions larger than max_size are left unfixed."""
+        np.random.seed(42)
+        fixer = GamutFixer(gamutMethod="inpaint", max_size=1)
+        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
+        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
+        xyz_whitepoint = (0.31272, 0.32903)
+
+        result = fixer(Lab, xyz_whitepoint)
+
+        assert result.shape == Lab.shape[:-1] + (3,)
+        # The out-of-gamut region is larger than max_size, so it is skipped
+        # and out-of-gamut values legitimately remain.
+        assert np.any(result < 0.0) or np.any(result > 1.0)
 
 
 class TestColorMapper:
