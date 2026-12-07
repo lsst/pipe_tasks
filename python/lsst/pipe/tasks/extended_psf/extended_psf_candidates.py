@@ -220,6 +220,7 @@ class ExtendedPsfCandidateSerializationModel[P: BaseModel](MaskedImageSerializat
     """A Pydantic model to represent a serialized `ExtendedPsfCandidate`."""
 
     SCHEMA_NAME: ClassVar[str] = "extended_psf_candidate"
+    SCHEMA_URL_BASE: ClassVar[str] = "https://images.lsst.io/schemas"
     SCHEMA_VERSION: ClassVar[str] = "1.0.0"
     MIN_READ_VERSION: ClassVar[int] = 1
     PUBLIC_TYPE: ClassVar[type] = ExtendedPsfCandidate
@@ -347,6 +348,7 @@ class ExtendedPsfCandidatesSerializationModel[P: BaseModel](ArchiveTree):
     """A Pydantic model to represent serialized `ExtendedPsfCandidates`."""
 
     SCHEMA_NAME: ClassVar[str] = "extended_psf_candidates"
+    SCHEMA_URL_BASE: ClassVar[str] = "https://images.lsst.io/schemas"
     SCHEMA_VERSION: ClassVar[str] = "1.0.0"
     MIN_READ_VERSION: ClassVar[int] = 1
     PUBLIC_TYPE: ClassVar[type] = ExtendedPsfCandidates

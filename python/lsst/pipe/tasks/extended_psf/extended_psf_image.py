@@ -261,6 +261,7 @@ class ExtendedPsfImageSerializationModel[P: BaseModel](ArchiveTree):
     """A Pydantic model used to represent a serialized `ExtendedPsfImage`."""
 
     SCHEMA_NAME: ClassVar[str] = "extended_psf_image"
+    SCHEMA_URL_BASE: ClassVar[str] = "https://images.lsst.io/schemas"
     SCHEMA_VERSION: ClassVar[str] = "1.0.0"
     MIN_READ_VERSION: ClassVar[int] = 1
     PUBLIC_TYPE: ClassVar[type] = ExtendedPsfImage

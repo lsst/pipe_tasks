@@ -19,6 +19,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import importlib.metadata
 import logging
 import unittest
 from typing import cast
@@ -55,11 +56,14 @@ from lsst.pipe.tasks.extended_psf import (
     ExtendedPsfCandidate,
     ExtendedPsfCandidateInfo,
     ExtendedPsfCandidates,
+    ExtendedPsfCandidateSerializationModel,
+    ExtendedPsfCandidatesSerializationModel,
     ExtendedPsfCutoutConfig,
     ExtendedPsfCutoutTask,
     ExtendedPsfFit,
     ExtendedPsfImage,
     ExtendedPsfImageInfo,
+    ExtendedPsfImageSerializationModel,
     ExtendedPsfMoffatFit,
     ExtendedPsfStackConfig,
     ExtendedPsfStackTask,
@@ -356,6 +360,35 @@ class ExtendedPsfImageTestCase(lsst.utils.tests.TestCase):
         variance_with_units = Image(np.ones((5, 6), dtype=np.float32), unit=u.nJy**2)
         with self.assertRaises(ValueError):
             ExtendedPsfImage(image=image_no_units, variance=variance_with_units)
+
+
+class ExtendedPsfSchemaTestCase(lsst.utils.tests.TestCase):
+    """Test how the serialization schemas are found and identified."""
+
+    MODELS = {
+        "extended_psf_candidate": ExtendedPsfCandidateSerializationModel,
+        "extended_psf_candidates": ExtendedPsfCandidatesSerializationModel,
+        "extended_psf_image": ExtendedPsfImageSerializationModel,
+    }
+
+    def test_entry_points(self):
+        """Each schema has an entry point, which is how the class is found
+        when a file is read before this package has been imported.
+        """
+        entry_points = importlib.metadata.entry_points(group="tadpl.schemas")
+        for name, model in self.MODELS.items():
+            with self.subTest(name=name):
+                (entry_point,) = entry_points.select(name=name)
+                self.assertIs(entry_point.load(), model)
+
+    def test_schema_urls(self):
+        """Each schema is identified by the URL that files written with it
+        already carry.
+        """
+        for name, model in self.MODELS.items():
+            with self.subTest(name=name):
+                self.assertEqual(model.SCHEMA_NAME, name)
+                self.assertEqual(model.SCHEMA_URL_BASE, "https://images.lsst.io/schemas")
 
 
 class ExtendedPsfFitTestCase(lsst.utils.tests.TestCase):
