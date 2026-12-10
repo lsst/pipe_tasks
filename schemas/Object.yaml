@@ -1317,7 +1317,6 @@ flag_rename_rules:
     - ['base_PixelFlags_flag', 'pixelFlags']
     - ['base_CircularApertureFlux', 'apFlux']
     - ['ext_convolved_', '']
-    - ['ext_gaap_GaapFlux_1_15x_0_7', 'gaap0p7Flux']
     - ['ext_gaap_GaapFlux_1_15x_1_0', 'gaap1p0Flux']
     - ['ext_gaap_GaapFlux_1_15x', 'gaapFlux']
     - ['ext_gaap_GaapFlux', 'gaapFlux']
