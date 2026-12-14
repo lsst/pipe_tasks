@@ -130,6 +130,11 @@ class RewriteVisitImageConfig(
         },
         default="visit_summary",
     )
+    subtracted_background_name = Field(
+        "Name of the subtracted background, to be stored with the image.",
+        dtype=str,
+        default="source",
+    )
     subtracted_background_description = Field(
         "Description of the subtracted background, to be stored with the image.",
         dtype=str,
@@ -224,7 +229,7 @@ class RewriteVisitImageTask(PipelineTask):
             # out the background whenever we write out a visit_image, even if
             # there's a write-partial-outputs failure.
             visit_image.backgrounds.add(
-                "subtracted",
+                self.config.subtracted_background_name,
                 field_from_legacy_background(
                     subtracted_background, bounds=visit_image.bbox, unit=instrumental_unit
                 ),
@@ -269,7 +274,7 @@ class RewriteVisitImageTask(PipelineTask):
                     alternate_background, bounds=visit_image.bbox, unit=instrumental_unit
                 ),
                 self.config.alternate_background_description,
-                is_subtracted=True,
+                is_subtracted=False,
             )
         return Struct(future_visit_image=visit_image)
 
