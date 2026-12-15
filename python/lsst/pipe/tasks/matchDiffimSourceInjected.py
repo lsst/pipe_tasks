@@ -34,7 +34,7 @@ from lsst import geom as lsstGeom
 import lsst.pex.config as pexConfig
 from lsst.pipe.base import PipelineTask, PipelineTaskConfig, PipelineTaskConnections, Struct
 import lsst.pipe.base.connectionTypes as connTypes
-from lsst.meas.base import ForcedMeasurementTask, ForcedMeasurementConfig
+from lsst.meas.base import ForcedMeasurementTask, ForcedMeasurementConfig, ApplyApCorrTask
 
 
 class MatchInjectedToDiaSourceConnections(
@@ -130,7 +130,6 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
             - ``matchedDiaSources`` : Fakes matched to input diaSources. Has
               length of ``injectionCat``. (`astropy.table.Table`)
         """
-
         if self.config.doMatchVisit:
             fakeCat = self._trimFakeCat(injectionCat, diffIm)
         else:
@@ -145,7 +144,6 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
         initialFakeCat, variableDoublesFakeCat = self._splitVariables(fakeCat)
         matchedFakes = self._processFakes(initialFakeCat, diaSources)
         fullMatchedFakes = self._add_variables_to_matched(matchedFakes, variableDoublesFakeCat)
-
         return Struct(matchDiaSources=fullMatchedFakes)
 
     def _estimateFakesSNR(self, injectionCat, diffIm):
@@ -172,7 +170,16 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
             "base_PsfFlux",
             "base_LocalBackground"
         ]
+        # TODO: add the REJECTED_TEMPLATE mask plane once it becomes available in DRP
+        bad_planes = [
+            "SAT", "STREAK", "INJECTED", "INJECTED_TEMPLATE",
+            "HIGH_VARIANCE", "SAT_TEMPLATE", "VIGNETTED", "PARTLY_VIGNETTED",
+            "SPIKE", "INEXACT_PSF", "NOT_DEBLENDED", "DETECTED", "DETECTED_NEGATIVE",
+            # "REJECTED_TEMPLATE"
+        ]
         forcedMeasConfig = ForcedMeasurementConfig(plugins=pluginList)
+        forcedMeasConfig.plugins['base_PixelFlags'].masksFpAnywhere = bad_planes
+
         forcedMeasConfig.slots.centroid = 'base_SdssCentroid'
         forcedMeasConfig.slots.shape = None
 
@@ -181,6 +188,11 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
 
         # Specify the columns to copy from the input catalog to the output catalog
         forcedMeas.copyColumns = {"coord_ra": "ra", "coord_dec": "dec"}
+
+        # set up aperture correction
+        apCorrMap = diffIm.info.getApCorrMap()
+        if apCorrMap is not None:
+            aperCorrectionTask = ApplyApCorrTask(forcedMeas.schema)
 
         # Create an afw table from the input catalog
         outputCatalog = afwTable.SourceCatalog(schema)
@@ -207,19 +219,29 @@ class MatchInjectedToDiaSourceTask(PipelineTask):
         forcedSources.defineCentroid('base_SdssCentroid')
         # Run the forced measurement task
         forcedMeas.run(forcedSources, diffIm, outputCatalog, diffIm.getWcs())
-        # Convert the forced measurement catalog to an astropy table
-        forcedSources_table = forcedSources.asAstropy()
 
+        if apCorrMap is not None:
+            aperCorrectionTask.run(catalog=forcedSources, apCorrMap=apCorrMap)
+
+        # Run the photocalibration of the catalog (most of the time this is trivial)
+        photocalib = diffIm.info.getPhotoCalib()
+        forced_mags_calibrated = photocalib.calibrateCatalog(forcedSources)
+
+        # Convert the forced measurement catalog to an astropy table
+        forcedSources_table = forced_mags_calibrated.asAstropy()
         # Add the forced measurement columns to the input catalog
         for column in forcedSources_table.columns:
-            if "Flux" in column or "flag" in column:
+            if any(term in column for term in ("instFlux", "flag", "apCorr")) or (
+                "flux" in column and "host" not in column
+            ):
                 injectionCat["forced_"+column] = forcedSources_table[column]
 
         # Add the SNR columns to the input catalog
         for column in injectionCat.colnames:
-            if column.endswith("instFlux"):
+            if column.endswith("instFlux") or column.endswith("flux") and "host" not in column:
                 flux = np.abs(injectionCat[column])
                 fluxErr = injectionCat[column+"Err"].copy()
+                # Replace any non-positive or NaN values with the maximum value
                 fluxErr = np.where(
                     (fluxErr <= 0) | (np.isnan(fluxErr)), np.nanmax(fluxErr), fluxErr)
 
