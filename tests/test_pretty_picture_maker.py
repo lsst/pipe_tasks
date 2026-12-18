@@ -20,15 +20,16 @@ class TestColorScaler:
         scaler = ColorScaler(saturation=0.6)
         lum_old = np.ones((50, 50)) * 0.5
         lum_new = np.ones((50, 50)) * 0.7
-        np.random.seed(42)
-        a = np.random.uniform(-0.3, 0.3, (50, 50))
-        b = np.random.uniform(-0.3, 0.3, (50, 50))
+        rng = np.random.default_rng(42)
+        a = rng.uniform(-0.3, 0.3, (50, 50))
+        b = rng.uniform(-0.3, 0.3, (50, 50))
 
         new_a, new_b = scaler(lum_old, lum_new, a, b)
 
         original_hue = np.arctan2(b, a)
         new_hue = np.arctan2(new_b, new_a)
-        np.testing.assert_allclose(original_hue, new_hue, rtol=1e-5)
+        hue_error = np.angle(np.exp(1j * (new_hue - original_hue)))
+        np.testing.assert_allclose(hue_error, 0.0, atol=1e-5)
 
         original_chroma = np.sqrt(a**2 + b**2)
         new_chroma = np.sqrt(new_a**2 + new_b**2)
@@ -41,9 +42,9 @@ class TestColorScaler:
 
         lum_old = np.ones((50, 50)) * 0.5
         lum_new = np.ones((50, 50)) * 0.7
-        np.random.seed(42)
-        a = np.random.uniform(-0.3, 0.3, (50, 50))
-        b = np.random.uniform(-0.3, 0.3, (50, 50))
+        rng = np.random.default_rng(42)
+        a = rng.uniform(-0.3, 0.3, (50, 50))
+        b = rng.uniform(-0.3, 0.3, (50, 50))
 
         new_a_low, _ = scaler_low_sat(lum_old, lum_new, a, b)
         new_a_high, _ = scaler_high_sat(lum_old, lum_new, a, b)
@@ -56,9 +57,9 @@ class TestColorScaler:
 
         lum_old = np.ones((50, 50)) * 0.5
         lum_new = np.ones((50, 50)) * 0.7
-        np.random.seed(42)
-        a = np.random.uniform(-0.4, 0.4, (50, 50))
-        b = np.random.uniform(-0.4, 0.4, (50, 50))
+        rng = np.random.default_rng(42)
+        a = rng.uniform(-0.4, 0.4, (50, 50))
+        b = rng.uniform(-0.4, 0.4, (50, 50))
 
         new_a, new_b = scaler(lum_old, lum_new, a, b)
         new_chroma = np.sqrt(new_a**2 + new_b**2)
@@ -86,9 +87,9 @@ class TestColorScaler:
 
         lum_old = np.ones((50, 50)) * 0.5
         lum_new = np.ones((50, 50)) * 0.7
-        np.random.seed(42)
-        a = np.random.uniform(-0.3, 0.3, (50, 50))
-        b = np.random.uniform(-0.3, 0.3, (50, 50))
+        rng = np.random.default_rng(42)
+        a = rng.uniform(-0.3, 0.3, (50, 50))
+        b = rng.uniform(-0.3, 0.3, (50, 50))
 
         new_a_no_eq, new_b_no_eq = scaler_no_eq(lum_old, lum_new, a, b)
         new_a_with_eq, new_b_with_eq = scaler_with_eq(lum_old, lum_new, a, b)
@@ -183,7 +184,8 @@ class TestDiffusionFunction:
     def test_basic(self):
         """Verify that diffusion produces a different output from input."""
         diffuser = DiffusionFunction()
-        img = np.random.rand(50, 50)
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50))
         result = diffuser(img)
         assert not np.allclose(result, img)
 
@@ -191,7 +193,8 @@ class TestDiffusionFunction:
         """Verify that high iterations produce more diffused output."""
         diffuser_low = DiffusionFunction(iterations=1)
         diffuser_high = DiffusionFunction(iterations=10)
-        img = np.random.rand(50, 50)
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50))
         res_low = diffuser_low(img)
         res_high = diffuser_high(img)
         assert not np.allclose(res_low, res_high)
@@ -201,7 +204,8 @@ class TestLocalContrastEnhancer:
     def test_basic_enhancement(self):
         """Verify that local contrast enhancement increases contrast."""
         enhancer = LocalContrastEnhancer(doDiffusion=False)
-        img = np.ones((50, 50)) * 0.5 + np.random.rand(50, 50) * 0.01
+        rng = np.random.default_rng(42)
+        img = np.ones((50, 50)) * 0.5 + rng.random((50, 50)) * 0.01
         result = enhancer(img)
         assert result.std() > img.std()
 
@@ -209,7 +213,8 @@ class TestLocalContrastEnhancer:
         """Verify that turning off diffusion produces different results."""
         enhancer_with_diffusion = LocalContrastEnhancer(doDiffusion=True)
         enhancer_without_diffusion = LocalContrastEnhancer(doDiffusion=False)
-        img = np.random.rand(50, 50)
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50))
         res_with = enhancer_with_diffusion(img)
         res_without = enhancer_without_diffusion(img)
         assert not np.allclose(res_with, res_without)
@@ -284,11 +289,14 @@ class TestFeatheredMosaicCreator:
         patch = np.ones((50, 50, 3)) * 0.5
 
         box = Box2I(Box2I.Point(0, 0), Box2I.Extent(50, 50))
-        newBox = Box2I(Box2I.Point(0, 5), Box2I.Extent(50, 55))
+        newBox = Box2I(Box2I.Point(0, 0), Box2I.Extent(50, 45))
 
         creator.add_to_image(image, patch, newBox, box, reverse=False)
 
-        assert image.shape == (60, 60, 3)
+        np.testing.assert_allclose(image[0, :50, :], 0.5)
+        np.testing.assert_allclose(image[49, :50, :], 0.0)
+        assert np.all(image[50:, :, :] == 0.0)
+        assert np.all(image[:50, 50:, :] == 0.0)
 
     def test_add_to_image_multi_edge(self):
         """Verify multiple edges get combined feathering."""
@@ -301,7 +309,11 @@ class TestFeatheredMosaicCreator:
 
         creator.add_to_image(image, patch, newBox, box, reverse=False)
 
-        assert image.shape == (70, 70, 3)
+        assert image[0, 0, 0] < 1e-6
+        np.testing.assert_allclose(image[25, 25, 0], 0.5)
+        np.testing.assert_allclose(image[49, 49, 0], 0.0)
+        assert np.all(image[50:, :, :] == 0.0)
+        assert np.all(image[:, 50:, :] == 0.0)
 
     def test_add_to_image_rgb(self):
         """Verify RGB (3D) images are handled correctly."""
@@ -321,21 +333,22 @@ class TestFeatheredMosaicCreator:
         """Verify reverse flips the patch."""
         creator = FeatheredMosaicCreator(patch_grow=10, bin_factor=1)
         image = np.zeros((50, 50, 3))
-        patch = np.ones((50, 50, 3))
+        patch = np.arange(50 * 50 * 3, dtype=float).reshape(50, 50, 3)
 
         box = Box2I(Box2I.Point(0, 0), Box2I.Extent(50, 50))
         newBox = Box2I(Box2I.Point(0, 0), Box2I.Extent(50, 50))
 
         creator.add_to_image(image, patch, newBox, box, reverse=True)
 
-        assert image.shape == (50, 50, 3)
+        np.testing.assert_array_equal(image, patch[::-1])
 
 
 class TestExposureBracketer:
     def test_basic_fusion(self):
         """Verify exposure bracketing fusion produces a balanced result."""
         bracketer = ExposureBracketer()
-        img = np.random.rand(50, 50) * 0.5
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50)) * 0.5
         result = bracketer(img)
 
         assert result.shape == img.shape
@@ -345,7 +358,8 @@ class TestExposureBracketer:
     def test_single_bracket(self):
         """Verify single bracket returns scaled image without fusion."""
         bracketer = ExposureBracketer(exposureBrackets=[1.25])
-        img = np.random.rand(50, 50) * 0.5
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50)) * 0.5
         result = bracketer(img)
         expected = img / 1.25
 
@@ -354,7 +368,8 @@ class TestExposureBracketer:
     def test_no_brackets(self):
         """Verify None brackets returns input unchanged."""
         bracketer = ExposureBracketer(exposureBrackets=None)
-        img = np.random.rand(50, 50)
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50))
         result = bracketer(img)
 
         np.testing.assert_array_equal(result, img)
@@ -364,7 +379,8 @@ class TestExposureBracketer:
         bracketer_default = ExposureBracketer()
         bracketer_custom = ExposureBracketer(exposureBrackets=[1.5, 1, 0.5])
 
-        img = np.random.rand(50, 50) * 0.5
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50)) * 0.5
         res_default = bracketer_default(img)
         res_custom = bracketer_custom(img)
 
@@ -373,7 +389,8 @@ class TestExposureBracketer:
     def test_clipping_behavior(self):
         """Verify values > 1.0 receive reduced weighting during fusion."""
         bracketer = ExposureBracketer()
-        img = np.random.rand(50, 50) * 0.5
+        rng = np.random.default_rng(42)
+        img = rng.random((50, 50)) * 0.5
         img[25, 25] = 1.5
 
         result = bracketer(img)
@@ -384,59 +401,24 @@ class TestExposureBracketer:
 
 class TestGamutFixer:
     def test_gamut_fixer_none_method(self):
-        """Verify 'none' method returns original RGB conversion."""
+        """Verify 'none' method leaves out-of-gamut colors unmodified."""
         fixer = GamutFixer(gamutMethod="none")
-        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
-        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
-        Lab[25, 25, :] = [0.5, 0.5, 0.5]
         xyz_whitepoint = (0.31272, 0.32903)
+        Lab = np.full((50, 50, 3), [0.5, 0.0, 0.0])
+        Lab[20:25, 20:25] = [0.5, 0.8, 0.8]
 
         result = fixer(Lab, xyz_whitepoint)
 
-        assert result.shape == Lab.shape[:-1] + (3,)
+        assert result.shape == Lab.shape
+        assert np.any(result < 0.0)
+        assert np.any(result > 1.0)
 
     def test_gamut_fixer_inpaint_method(self):
         """Verify 'inpaint' method fixes small out-of-gamut regions."""
         fixer = GamutFixer(gamutMethod="inpaint", max_size=10000)
-        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
-        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
         xyz_whitepoint = (0.31272, 0.32903)
-
-        result = fixer(Lab, xyz_whitepoint)
-
-        assert result.shape == Lab.shape[:-1] + (3,)
-        assert np.all(result <= 1.0)
-
-    def test_gamut_fixer_mapping_method(self):
-        """Verify 'mapping' method remaps out-of-gamut colors."""
-        fixer = GamutFixer(gamutMethod="mapping")
-        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
-        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
-        Lab[25, 25, :] = [0.8, 0.8, 0.8]
-        xyz_whitepoint = (0.31272, 0.32903)
-
-        result = fixer(Lab, xyz_whitepoint)
-
-        assert result.shape == Lab.shape[:-1] + (3,)
-        assert np.all(result <= 1.0)
-
-    def test_gamut_fixer_heal_method(self):
-        """Verify 'heal' method heals out-of-gamut regions."""
-        fixer = GamutFixer(gamutMethod="heal", max_size=1000)
-        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
-        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
-        xyz_whitepoint = (0.31272, 0.32903)
-
-        result = fixer(Lab, xyz_whitepoint)
-
-        assert result.shape == Lab.shape[:-1] + (3,)
-        assert np.all(result <= 1.0)
-
-    def test_gamut_fixer_no_out_of_bounds(self):
-        fixer = GamutFixer(gamutMethod="inpaint")
-        Lab = np.random.rand(50, 50, 3) * 0.4 - 0.2
-        Lab[:, :, 0] = Lab[:, :, 0] * 0.8 + 0.1
-        xyz_whitepoint = (0.31272, 0.32903)
+        Lab = np.full((50, 50, 3), [0.5, 0.0, 0.0])
+        Lab[20:25, 20:25] = [0.5, 0.8, 0.8]
 
         result = fixer(Lab, xyz_whitepoint)
 
@@ -444,14 +426,52 @@ class TestGamutFixer:
         assert np.all(result >= 0.0)
         assert np.all(result <= 1.0)
 
+    def test_gamut_fixer_mapping_method(self):
+        """Verify 'mapping' method remaps out-of-gamut colors."""
+        fixer = GamutFixer(gamutMethod="mapping")
+        xyz_whitepoint = (0.31272, 0.32903)
+        Lab = np.full((50, 50, 3), [0.5, 0.0, 0.0])
+        Lab[20:25, 20:25] = [0.5, 0.8, 0.8]
+
+        result = fixer(Lab, xyz_whitepoint)
+
+        assert result.shape == Lab.shape[:-1] + (3,)
+        assert np.all(result >= 0.0)
+        assert np.all(result <= 1.0)
+
+    def test_gamut_fixer_heal_method(self):
+        """Verify 'heal' method heals out-of-gamut regions."""
+        fixer = GamutFixer(gamutMethod="heal", max_size=1000)
+        xyz_whitepoint = (0.31272, 0.32903)
+        Lab = np.full((50, 50, 3), [0.5, 0.0, 0.0])
+        Lab[20:25, 20:25] = [0.5, 0.8, 0.8]
+
+        result = fixer(Lab, xyz_whitepoint)
+
+        assert result.shape == Lab.shape[:-1] + (3,)
+        assert np.all(result >= 0.0)
+        assert np.all(result <= 1.0)
+
+    def test_gamut_fixer_no_out_of_bounds(self):
+        """Verify in-gamut input is returned unchanged."""
+        fixer = GamutFixer(gamutMethod="inpaint")
+        xyz_whitepoint = (0.31272, 0.32903)
+        Lab = np.zeros((50, 50, 3))
+
+        result = fixer(Lab, xyz_whitepoint)
+
+        np.testing.assert_array_equal(result, np.zeros_like(Lab))
+        assert np.all(result >= 0.0)
+        assert np.all(result <= 1.0)
+
 
 class TestColorMapper:
     def test_basic_integration(self):
         """Verify lsstRGB produces valid RGB output with defaults."""
-        np.random.seed(42)
-        r = np.random.rand(100, 100) * 0.99 + 0.01
-        g = np.random.rand(100, 100) * 0.99 + 0.01
-        b = np.random.rand(100, 100) * 0.99 + 0.01
+        rng = np.random.default_rng(42)
+        r = rng.random((100, 100)) * 0.99 + 0.01
+        g = rng.random((100, 100)) * 0.99 + 0.01
+        b = rng.random((100, 100)) * 0.99 + 0.01
 
         result = lsstRGB(r, g, b)
 
@@ -462,20 +482,20 @@ class TestColorMapper:
 
     def test_shape_validation(self):
         """Verify ValueError is raised for mismatched shapes."""
-        np.random.seed(42)
-        r = np.random.rand(100, 100)
-        g = np.random.rand(100, 99)
-        b = np.random.rand(100, 100)
+        rng = np.random.default_rng(42)
+        r = rng.random((100, 100))
+        g = rng.random((100, 99))
+        b = rng.random((100, 100))
 
         with pytest.raises(ValueError):
             lsstRGB(r, g, b)
 
     def test_none_functors(self):
         """Verify all functors set to None returns remapped RGB."""
-        np.random.seed(42)
-        r = np.random.rand(100, 100) * 0.99 + 0.01
-        g = np.random.rand(100, 100) * 0.99 + 0.01
-        b = np.random.rand(100, 100) * 0.99 + 0.01
+        rng = np.random.default_rng(42)
+        r = rng.random((100, 100)) * 0.99 + 0.01
+        g = rng.random((100, 100)) * 0.99 + 0.01
+        b = rng.random((100, 100)) * 0.99 + 0.01
 
         result = lsstRGB(
             r,
@@ -497,10 +517,10 @@ class TestColorMapper:
 
     def test_psf_deconvolution(self):
         """Verify PSF deconvolution produces different output."""
-        np.random.seed(42)
-        r = np.random.rand(100, 100) * 0.99 + 0.01
-        g = np.random.rand(100, 100) * 0.99 + 0.01
-        b = np.random.rand(100, 100) * 0.99 + 0.01
+        rng = np.random.default_rng(42)
+        r = rng.random((100, 100)) * 0.99 + 0.01
+        g = rng.random((100, 100)) * 0.99 + 0.01
+        b = rng.random((100, 100)) * 0.99 + 0.01
 
         x = np.linspace(-2, 2, 5)
         xx, yy = np.meshgrid(x, x)
@@ -515,10 +535,10 @@ class TestColorMapper:
 
     def test_cie_white_point(self):
         """Verify different white points produce different outputs."""
-        np.random.seed(42)
-        r = np.random.rand(100, 100) * 0.99 + 0.01
-        g = np.random.rand(100, 100) * 0.99 + 0.01
-        b = np.random.rand(100, 100) * 0.99 + 0.01
+        rng = np.random.default_rng(42)
+        r = rng.random((100, 100)) * 0.99 + 0.01
+        g = rng.random((100, 100)) * 0.99 + 0.01
+        b = rng.random((100, 100)) * 0.99 + 0.01
 
         result_default = lsstRGB(r, g, b, cieWhitePoint=(0.28, 0.28))
         result_d65 = lsstRGB(r, g, b, cieWhitePoint=(0.31272, 0.32903))
