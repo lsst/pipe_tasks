@@ -81,7 +81,7 @@ Below is a lookup table to show the relationship between all of the different fl
 Deblender input
 ===============
 
-The input ``mergeDet`` catalog to the deblender contains a list of parent sources, each row consisting of information about the parent, a footprint (a boolean mask of pixels in the input image that were detected as part of the parent blend), and a peak catalog (a list of peak locations and central flux values for all detected peaks in the parent blend). From here things change depending on which deblender is used, as single visit deblending uses the single-band :doc:`/modules/lsst.meas.deblender` while multi-band deblending uses :doc:`lsst.meas.extensions.scarlet` and generates a slightly different set of outputs.
+The input ``mergeDet`` catalog to the deblender contains a list of parent sources, each row consisting of information about the parent, a footprint (a boolean mask of pixels in the input image that were detected as part of the parent blend), and a peak catalog (a list of peak locations and central flux values for all detected peaks in the parent blend). From here things change depending on which deblender is used, as single visit deblending uses the single-band :ref:`lsst.meas.deblender` while multi-band deblending uses :ref:`lsst.meas.extensions.scarlet` and generates a slightly different set of outputs.
 
 Single-band deblender
 =====================
@@ -98,7 +98,7 @@ Multi-band deblender (scarlet)
 Flags set by the deblender
 ==========================
 
-In addition to the flags set by :lsst-task:`~lsst.pipe.tasks.SetPrimaryFlagsTask` it is useful to understand the flags that are set in `lsst.meas.deblender.SourceDeblendTask` and `lsst.meas.extensions.ScarletDeblendTask` that relate to source selection.
+In addition to the flags set by `~lsst.meas.algorithms.SetPrimaryFlagsTask` it is useful to understand the flags that are set in `lsst.meas.deblender.SourceDeblendTask` and `lsst.meas.extensions.ScarletDeblendTask` that relate to source selection.
 
 - ``parent``: the id in the catalog for the parent of this source record. This is actually set pre-deblender, where all top level records have `parent=0`.
 - ``deblend_nPeaks``: the number of peaks contained in the sources footprint.
@@ -109,7 +109,7 @@ In addition to the flags set by :lsst-task:`~lsst.pipe.tasks.SetPrimaryFlagsTask
 isPrimary and other flags added in lsst.pipe.tasks
 ==================================================
 
-In addition to source records for deblended parents and multiple entries for isolated sources, output catalogs are also not unique because they may contain "pseduo" sources (eg. sky objects that have been added to assist with calibration but are not output sources) and, if the analysis is done over multiple patches and/or tracts, sources in the overlap region can exist in multiple overlapping patches (but always on the interior of only one). For this reason the :lsst-task:`~lsst.pipe.tasks.SetPrimaryFlagsTask` task sets a number of useful flags to help you determine a unique output catalog for your analysis.
+In addition to source records for deblended parents and multiple entries for isolated sources, output catalogs are also not unique because they may contain "pseduo" sources (eg. sky objects that have been added to assist with calibration but are not output sources) and, if the analysis is done over multiple patches and/or tracts, sources in the overlap region can exist in multiple overlapping patches (but always on the interior of only one). For this reason the `~lsst.meas.algorithms.SetPrimaryFlagsTask` task sets a number of useful flags to help you determine a unique output catalog for your analysis.
 
 detect\_isPatchInner and detect\_isTractInner
 ---------------------------------------------

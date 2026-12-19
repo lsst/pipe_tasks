@@ -412,7 +412,7 @@ class CompositeFunctor(Functor):
     funcs : `dict` or `list`
         Dictionary or list of functors.
         If a list, then it will be converted into a dictonary according to the
-        `.shortname` attribute of each functor.
+        `~lsst.pipe.tasks.functors.Functor.shortname` attribute of each functor.
     """
     dataset = None
     name = "CompositeFunctor"

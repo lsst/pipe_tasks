@@ -9,7 +9,7 @@ Currently, this allows PSF stars to be reserved consistently for all overlapping
 This task differs from :doc:`lsst.pipe.tasks.finalizeCharacterization.FinalizeCharacterizationTask` in that it runs per-detector and thus allows for greater parallelization.
 However, it means that this task cannot allow PSF and aperture correction modeling to utilize full visits.
 
-Running this task should be followed by running :doc:`lsst.pipe.tasks.finalizeCharacterization.ConsolidateFinalizeCharacterizationDetectorTask` to make the full exposure catalog containing all the detectors in the visit for downstream consumption.
+Running this task should be followed by running :lsst-task:`~lsst.pipe.tasks.finalizeCharacterization.ConsolidateFinalizeCharacterizationDetectorTask` to make the full exposure catalog containing all the detectors in the visit for downstream consumption.
 
 .. _lsst.pipe.tasks.finalizeCharacterization.FinalizeCharacterizationDetectorTask-summary:
 
