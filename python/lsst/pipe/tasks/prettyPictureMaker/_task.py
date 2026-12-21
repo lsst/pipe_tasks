@@ -737,6 +737,18 @@ class PrettyPictureBackgroundFixerConnections(
                         # input to this quantum.
                         adjuster.add_input(quantum_data_id, "inputCoadd", neighbor_data_id)
 
+    def adjustQuantum(self, inputs, outputs, label, data_id):
+        # Docstring inherited from PipelineTaskConnections
+        _, refs = inputs["inputCoadd"]
+        # With multiple=True, neighboring coadds may be present without the
+        # primary coadd, so explicitly require the latter before running.
+        if not any(ref.dataId == data_id for ref in refs):
+            raise NoWorkFound(
+                f"No input coadd matching quantum data ID {data_id} for task {label}; "
+                "Only found neighboring inputs."
+            )
+        return super().adjustQuantum(inputs, outputs, label, data_id)
+
 
 class PrettyPictureBackgroundFixerConfig(
     PipelineTaskConfig, pipelineConnections=PrettyPictureBackgroundFixerConnections

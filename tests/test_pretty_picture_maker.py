@@ -1,5 +1,11 @@
 import pytest
 import numpy as np
+from lsst.daf.butler import DataCoordinate, DatasetRef, DatasetType, DimensionUniverse
+from lsst.pipe.base import NoWorkFound
+from lsst.pipe.tasks.prettyPictureMaker._task import (
+    PrettyPictureBackgroundFixerConfig,
+    PrettyPictureBackgroundFixerConnections,
+)
 from lsst.pipe.tasks.prettyPictureMaker._functors._bounds_remapper import BoundsRemapper
 from lsst.pipe.tasks.prettyPictureMaker._functors._lum_scale import LumCompressor
 from lsst.pipe.tasks.prettyPictureMaker._functors._local_contrast import (
@@ -544,3 +550,38 @@ class TestColorMapper:
         result_d65 = lsstRGB(r, g, b, cieWhitePoint=(0.31272, 0.32903))
 
         assert not np.allclose(result_default, result_d65)
+
+
+def test_background_fixer_requires_matching_coadd():
+    config = PrettyPictureBackgroundFixerConfig()
+    connections = PrettyPictureBackgroundFixerConnections(config=config)
+    universe = DimensionUniverse()
+    dataset_type = DatasetType(
+        name=connections.inputCoadd.name,
+        dimensions=connections.inputCoadd.dimensions,
+        storageClass=connections.inputCoadd.storageClass,
+        universe=universe,
+    )
+    primary_id = DataCoordinate.standardize(
+        universe=universe, skymap="test", tract=0, patch=0, band="r"
+    )
+    neighbor_id = DataCoordinate.standardize(
+        universe=universe, skymap="test", tract=0, patch=1, band="r"
+    )
+    primary_ref = DatasetRef(dataset_type, primary_id, "test")
+    neighbor_ref = DatasetRef(dataset_type, neighbor_id, "test")
+
+    connections.adjustQuantum(
+        {"inputCoadd": (connections.inputCoadd, (primary_ref, neighbor_ref))},
+        outputs={},
+        label="test",
+        data_id=primary_id,
+    )
+
+    with pytest.raises(NoWorkFound):
+        connections.adjustQuantum(
+            {"inputCoadd": (connections.inputCoadd, (neighbor_ref,))},
+            outputs={},
+            label="test",
+            data_id=primary_id,
+        )
