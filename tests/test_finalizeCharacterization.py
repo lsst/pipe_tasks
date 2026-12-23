@@ -501,7 +501,7 @@ class FinalizeCharacterizationTestCase(lsst.utils.tests.TestCase):
             config.validate()
 
         config = self._make_focal_plane_config()
-        config.psf_determiner = 'psfex'
+        config.psf_determiner = 'pca'
         with self.assertRaises(pexConfig.FieldValidationError):
             config.validate()
 
