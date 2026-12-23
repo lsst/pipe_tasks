@@ -329,7 +329,41 @@ class FinalizeCharacterizationConfig(
     FinalizeCharacterizationConfigBase,
     pipelineConnections=FinalizeCharacterizationConnections,
 ):
-    pass
+    fitPsfOverFocalPlane = pexConfig.Field(
+        dtype=bool,
+        default=False,
+        doc=("Fit a single PSF model to the stars of all the detectors of the visit at "
+             "once (full focal plane fit), instead of one model per detector. Requires "
+             "the piff PSF determiner with the AIPSF model and field-angle interpolation "
+             "coordinates (psf_determiner['piff'].modelType='aipsf', "
+             "useCoordinates='field'), typically with the Gaussian process latent "
+             "interpolation (latentInterp='gp'). The calexps are read twice: once to "
+             "build the PSF stars, once to measure with the fitted PSF."),
+    )
+
+    def validate(self):
+        super().validate()
+        if self.fitPsfOverFocalPlane:
+            if self.psf_determiner.name != 'piff':
+                raise pexConfig.FieldValidationError(
+                    self.__class__.fitPsfOverFocalPlane, self,
+                    "fitPsfOverFocalPlane requires the 'piff' PSF determiner.")
+            piff_config = self.psf_determiner['piff']
+            if getattr(piff_config, 'modelType', None) != 'aipsf':
+                raise pexConfig.FieldValidationError(
+                    self.__class__.fitPsfOverFocalPlane, self,
+                    "fitPsfOverFocalPlane requires psf_determiner['piff'].modelType='aipsf' "
+                    "(the only model drawn in the pixel frame independently of the WCS).")
+            if piff_config.useCoordinates != 'field':
+                raise pexConfig.FieldValidationError(
+                    self.__class__.fitPsfOverFocalPlane, self,
+                    "fitPsfOverFocalPlane requires psf_determiner['piff'].useCoordinates='field' "
+                    "(the field angles of all detectors share one frame).")
+            if piff_config.useColor:
+                raise pexConfig.FieldValidationError(
+                    self.__class__.fitPsfOverFocalPlane, self,
+                    "fitPsfOverFocalPlane is not compatible with psf_determiner['piff'].useColor "
+                    "(not supported by the AIPSF model).")
 
 
 class FinalizeCharacterizationDetectorConfig(
@@ -1100,12 +1134,70 @@ class FinalizeCharacterizationTaskBase(pipeBase.PipelineTask):
         # Extract footprints from the input src catalog for noise replacement.
         footprints = SingleFrameMeasurementTask.getFootprintsFromCatalog(src)
 
+        selection = self.select_psf_candidates(
+            visit, detector, exposure, src, isolated_source_table, fgcm_standard_star_cat,
+        )
+        if selection is None:
+            return None, None, None
+        if selection.psf_determiner_list is None:
+            return None, None, selection.measured_src
+
+        try:
+            psf, cell_set = self.psf_determiner.determinePsf(exposure,
+                                                             selection.psf_determiner_list,
+                                                             self.metadata,
+                                                             flagKey=selection.flag_key)
+        except Exception as e:
+            self.log.exception('Failed to determine PSF for visit %d, detector %d: %s',
+                               visit, detector, e)
+            return None, None, selection.measured_src
+
+        return self.measure_and_ap_corr(
+            visit, detector, exposure, footprints, psf, selection.selected_src, selection.measured_src,
+        )
+
+    def select_psf_candidates(self, visit, detector, exposure, src,
+                              isolated_source_table, fgcm_standard_star_cat):
+        """Select the sources and make the PSF candidates for a single exposure.
+
+        This is the first part of `compute_psf_and_ap_corr_map`, up to (and not
+        including) the PSF determination.
+
+        Parameters
+        ----------
+        visit : `int`
+            Visit number (for logging).
+        detector : `int`
+            Detector number (for logging).
+        exposure : `lsst.afw.image.ExposureF`
+        src : `lsst.afw.table.SourceCatalog`
+        isolated_source_table : `np.ndarray` or `astropy.table.Table`
+        fgcm_standard_star_cat : `np.ndarray`
+
+        Returns
+        -------
+        selection : `lsst.pipe.base.Struct` or `None`
+            `None` if no good source remains after the cuts or no source matches
+            the isolated stars (nothing to output for this detector).  Otherwise
+            a struct with components:
+
+            ``selected_src`` : `lsst.afw.table.SourceCatalog`
+                The selected PSF candidate sources (selection schema), whose
+                ``calib_psf_used`` flag is to be set by the PSF determination.
+            ``measured_src`` : `lsst.afw.table.SourceCatalog`
+                The output catalog of the same sources (measurement schema).
+            ``psf_determiner_list`` : `list` [`lsst.meas.algorithms.PsfCandidate`] or `None`
+                The PSF candidates to fit (the reserved ones omitted), or `None`
+                if making the candidates failed.
+            ``flag_key`` : `lsst.afw.table.Key` or `None`
+                The ``calib_psf_used`` key of the candidate catalog.
+        """
         # Apply source selector (s/n, flags, etc.)
         good_src = self.source_selector.selectSources(src)
         if sum(good_src.selected) == 0:
             self.log.warning('No good sources remain after cuts for visit %d, detector %d',
                              visit, detector)
-            return None, None, None
+            return None
 
         # Cut down input src to the selected sources
         # We use a separate schema/mapper here than for the output/measurement catalog because of
@@ -1135,7 +1227,7 @@ class FinalizeCharacterizationTaskBase(pipeBase.PipelineTask):
                 "(this is probably the result of an earlier astrometry failure).",
                 visit, detector,
             )
-            return None, None, None
+            return None
 
         matched_arr = np.zeros(len(selected_src), dtype=bool)
         matched_arr[matched_src] = True
@@ -1173,7 +1265,12 @@ class FinalizeCharacterizationTaskBase(pipeBase.PipelineTask):
         except Exception as e:
             self.log.exception('Failed to make PSF candidates for visit %d, detector %d: %s',
                                visit, detector, e)
-            return None, None, measured_src
+            return pipeBase.Struct(
+                selected_src=selected_src,
+                measured_src=measured_src,
+                psf_determiner_list=None,
+                flag_key=None,
+            )
 
         psf_cand_cat = psf_selection_result.goodStarCat
 
@@ -1184,14 +1281,47 @@ class FinalizeCharacterizationTaskBase(pipeBase.PipelineTask):
                                       ~psf_cand_cat['calib_psf_reserved']) if use]
         flag_key = psf_cand_cat.schema['calib_psf_used'].asKey()
 
-        try:
-            psf, cell_set = self.psf_determiner.determinePsf(exposure,
-                                                             psf_determiner_list,
-                                                             self.metadata,
-                                                             flagKey=flag_key)
-        except Exception as e:
-            self.log.exception('Failed to determine PSF for visit %d, detector %d: %s',
-                               visit, detector, e)
+        return pipeBase.Struct(
+            selected_src=selected_src,
+            measured_src=measured_src,
+            psf_determiner_list=psf_determiner_list,
+            flag_key=flag_key,
+        )
+
+    def measure_and_ap_corr(self, visit, detector, exposure, footprints, psf,
+                            selected_src, measured_src):
+        """Measure the sources with a PSF model and compute the aperture
+        correction map for a single exposure.
+
+        This is the second part of `compute_psf_and_ap_corr_map`, after the
+        PSF determination.
+
+        Parameters
+        ----------
+        visit : `int`
+            Visit number (for logging).
+        detector : `int`
+            Detector number (for logging).
+        exposure : `lsst.afw.image.ExposureF`
+        footprints : `dict`
+            Footprints of the input src catalog, for noise replacement.
+        psf : `lsst.meas.algorithms.ImagePsf` or `None`
+            The PSF model (`None` if the PSF determination failed).
+        selected_src : `lsst.afw.table.SourceCatalog`
+            The selected sources, with the ``calib_psf_used`` flag set.
+        measured_src : `lsst.afw.table.SourceCatalog`
+            The output catalog to measure.
+
+        Returns
+        -------
+        psf : `lsst.meas.algorithms.ImagePsf`
+            PSF Model
+        ap_corr_map : `lsst.afw.image.ApCorrMap`
+            Aperture correction map.
+        measured_src : `lsst.afw.table.SourceCatalog`
+            Updated source catalog with measurements, flags and aperture corrections.
+        """
+        if psf is None:
             return None, None, measured_src
         if self.aipsf_latent_dim > 0:
             self.add_src_latent_space(measured_src, psf)
@@ -1431,19 +1561,25 @@ class FinalizeCharacterizationTask(FinalizeCharacterizationTaskBase):
         else:
             fgcm_standard_star_cat = None
 
+        if self.config.fitPsfOverFocalPlane:
+            return self._run_focal_plane(
+                visit,
+                band,
+                detector_keys,
+                isolated_source_table,
+                src_dict,
+                calexp_dict,
+                fgcm_standard_star_cat,
+                psf_ap_corr_cat,
+            )
+
         self.log.info("Running finalizeCharacterization on %d detectors.", len(detector_keys))
         for detector in detector_keys:
             self.log.info("Starting finalizeCharacterization on detector ID %d.", detector)
             src = src_dict[detector].get()
             exposure = calexp_dict[detector].get()
 
-            # Initialize schema, mappers, and subtasks if necessary.
-            if self.schema is None:
-                self.schema_mapper, self.schema = self._make_output_schema_mapper(src.schema)
-
-                self.makeSubtask("measurement", schema=self.schema)
-                self.makeSubtask("measure_ap_corr", schema=self.schema)
-                self.makeSubtask("apply_ap_corr", schema=self.schema)
+            self._init_schema_and_subtasks(src.schema)
 
             psf, ap_corr_map, measured_src = self.compute_psf_and_ap_corr_map(
                 visit,
@@ -1456,13 +1592,7 @@ class FinalizeCharacterizationTask(FinalizeCharacterizationTaskBase):
 
             # And now we package it together...
             if measured_src is not None:
-                record = psf_ap_corr_cat.addNew()
-                record['id'] = int(detector)
-                record['visit'] = visit
-                if psf is not None:
-                    record.setPsf(psf)
-                if ap_corr_map is not None:
-                    record.setApCorrMap(ap_corr_map)
+                self._add_detector_record(psf_ap_corr_cat, visit, detector, psf, ap_corr_map)
 
                 measured_src['visit'][:] = visit
                 measured_src['detector'][:] = detector
@@ -1474,6 +1604,278 @@ class FinalizeCharacterizationTask(FinalizeCharacterizationTaskBase):
 
         if measured_src_table is None:
             raise pipeBase.NoWorkFound(f'No good sources found for any detectors in visit {visit}')
+
+        return pipeBase.Struct(
+            psf_ap_corr_cat=psf_ap_corr_cat,
+            output_table=measured_src_table,
+        )
+
+    def _init_schema_and_subtasks(self, input_schema):
+        """Initialize the output schema, mappers, and measurement subtasks if
+        not done yet.
+
+        Parameters
+        ----------
+        input_schema : `lsst.afw.table.Schema`
+            The schema of the input src catalogs.
+        """
+        if self.schema is None:
+            self.schema_mapper, self.schema = self._make_output_schema_mapper(input_schema)
+
+            self.makeSubtask("measurement", schema=self.schema)
+            self.makeSubtask("measure_ap_corr", schema=self.schema)
+            self.makeSubtask("apply_ap_corr", schema=self.schema)
+
+    @staticmethod
+    def _add_detector_record(psf_ap_corr_cat, visit, detector, psf, ap_corr_map):
+        """Add the record of one detector to the output exposure catalog.
+
+        Parameters
+        ----------
+        psf_ap_corr_cat : `lsst.afw.table.ExposureCatalog`
+            The output catalog.
+        visit : `int`
+            Visit number.
+        detector : `int`
+            Detector number.
+        psf : `lsst.meas.algorithms.ImagePsf` or `None`
+            PSF model.
+        ap_corr_map : `lsst.afw.image.ApCorrMap` or `None`
+            Aperture correction map.
+        """
+        record = psf_ap_corr_cat.addNew()
+        record['id'] = int(detector)
+        record['visit'] = visit
+        if psf is not None:
+            record.setPsf(psf)
+        if ap_corr_map is not None:
+            record.setApCorrMap(ap_corr_map)
+
+    def make_piff_stars(self, exposure, psf_determiner_list, detector):
+        """Build the Piff stars of one detector for the full focal plane fit.
+
+        Parameters
+        ----------
+        exposure : `lsst.afw.image.ExposureF`
+        psf_determiner_list : `list` [`lsst.meas.algorithms.PsfCandidate`]
+            The PSF candidates to fit.
+        detector : `int`
+            Detector number, used as the Piff chipnum.
+
+        Returns
+        -------
+        result : `lsst.pipe.base.Struct`
+            The result of `PiffPsfDeterminerTask.makePiffStars`.
+        """
+        return self.psf_determiner.makePiffStars(exposure, psf_determiner_list, chipnum=detector)
+
+    def fit_psf_focal_plane(self, stars, wcs, scale, band):
+        """Fit a single PSF model to the stars of all the detectors.
+
+        Parameters
+        ----------
+        stars : `list` [`piff.Star`]
+            The Piff stars of all the detectors.
+        wcs : `dict` [`int`, `galsim.BaseWCS`]
+            The GalSim WCS of each detector.
+        scale : `float`
+            The pixel scale in arcsec.
+        band : `str`
+            Band name.
+
+        Returns
+        -------
+        result : `lsst.pipe.base.Struct`
+            Struct with components:
+
+            ``piff_result`` : `piff.PSF`
+                The fitted Piff PSF.
+            ``used_ids`` : `set` [`int`]
+                The ids of the sources used in the fit.
+        """
+        piff_result = self.psf_determiner.fitPiffStars(
+            stars, wcs, None, scale, band=band, metadata=self.metadata,
+        )
+        used_ids = self.psf_determiner.getUsedStarIds(piff_result)
+        return pipeBase.Struct(piff_result=piff_result, used_ids=used_ids)
+
+    def make_detector_psf(self, piff_result, detector, exposure, draw_size, bbox):
+        """Build the PSF of one detector from the full focal plane fit.
+
+        Parameters
+        ----------
+        piff_result : `piff.PSF`
+            The fitted Piff PSF.
+        detector : `int`
+            Detector number (the Piff chipnum).
+        exposure : `lsst.afw.image.ExposureF`
+        draw_size : `int`
+            The size of the PSF images.
+        bbox : `lsst.geom.Box2I`
+            The bounding box of the detector image.
+
+        Returns
+        -------
+        psf : `lsst.meas.extensions.piff.PiffPsf`
+            The PSF of the detector.
+        """
+        return self.psf_determiner.makePiffPsf(
+            piff_result, draw_size, chipnum=detector, bbox=bbox, exposure=exposure,
+        )
+
+    def _run_focal_plane(self, visit, band, detector_keys, isolated_source_table,
+                         src_dict, calexp_dict, fgcm_standard_star_cat, psf_ap_corr_cat):
+        """Run the characterization with a single PSF fit over all the
+        detectors of the visit.
+
+        The detectors are processed in two passes: the first one selects the
+        PSF candidates and builds the Piff stars of each detector (only the
+        star stamps and the selected catalogs are kept in memory), then one
+        PSF model is fit to all the stars, and the second pass builds the PSF
+        of each detector from the fit and runs the measurements and aperture
+        corrections with it.  The calexps are read in both passes.
+
+        Parameters
+        ----------
+        visit : `int`
+            Visit number.
+        band : `str`
+            Band name.
+        detector_keys : `list` [`int`]
+            The detectors to process.
+        isolated_source_table : `np.ndarray` or `astropy.table.Table`
+            Isolated source table for the visit.
+        src_dict : `dict`
+            Per-detector dict of src catalog handles.
+        calexp_dict : `dict`
+            Per-detector dict of calibrated exposure handles.
+        fgcm_standard_star_cat : `np.ndarray` or `None`
+            FGCM standard star catalog.
+        psf_ap_corr_cat : `lsst.afw.table.ExposureCatalog`
+            The (empty) output exposure catalog to fill.
+
+        Returns
+        -------
+        struct : `lsst.pipe.base.struct`
+            Struct with outputs for persistence.
+
+        Raises
+        ------
+        NoWorkFound
+            Raised if no detector has PSF stars.
+        """
+        self.log.info("Running finalizeCharacterization with a single PSF fit over %d detectors.",
+                      len(detector_keys))
+
+        # First pass: select the PSF candidates and build the Piff stars of
+        # each detector.  Only the Piff stars (small stamps) and the selected
+        # catalogs are kept; the exposures and candidates are dropped.
+        state = {}
+        for detector in detector_keys:
+            self.log.info("Building PSF stars on detector ID %d.", detector)
+            src = src_dict[detector].get()
+            exposure = calexp_dict[detector].get()
+
+            self._init_schema_and_subtasks(src.schema)
+
+            selection = self.select_psf_candidates(
+                visit,
+                detector,
+                exposure,
+                src,
+                isolated_source_table,
+                fgcm_standard_star_cat,
+            )
+            if selection is None:
+                continue
+
+            detector_state = pipeBase.Struct(
+                selected_src=selection.selected_src,
+                measured_src=selection.measured_src,
+                stars=[],
+                wcs=None,
+                scale=None,
+                draw_size=None,
+                bbox=exposure.getBBox(),
+            )
+            if selection.psf_determiner_list:
+                try:
+                    piff_stars = self.make_piff_stars(exposure, selection.psf_determiner_list, detector)
+                except Exception as e:
+                    self.log.exception('Failed to build PSF stars for visit %d, detector %d: %s',
+                                       visit, detector, e)
+                else:
+                    detector_state.stars = piff_stars.stars
+                    detector_state.wcs = piff_stars.wcs
+                    detector_state.scale = piff_stars.scale
+                    detector_state.draw_size = piff_stars.drawSize
+            state[detector] = detector_state
+            del exposure, src, selection
+
+        # Fit one PSF model to the stars of all the detectors.
+        all_stars = [star for detector_state in state.values() for star in detector_state.stars]
+        wcs = {detector: detector_state.wcs for detector, detector_state in state.items()
+               if detector_state.wcs is not None}
+        if len(all_stars) == 0:
+            raise pipeBase.NoWorkFound(f'No PSF stars found for any detectors in visit {visit}')
+        scale = float(np.mean([detector_state.scale for detector_state in state.values()
+                               if detector_state.scale is not None]))
+        draw_size = next(detector_state.draw_size for detector_state in state.values()
+                         if detector_state.draw_size is not None)
+        self.log.info("Fitting the PSF model to %d stars on %d detectors.", len(all_stars), len(wcs))
+        fit = self.fit_psf_focal_plane(all_stars, wcs, scale, band)
+        self.log.info("Used %d stars in the PSF fit.", len(fit.used_ids))
+
+        # Second pass: build the PSF of each detector from the fit, and run
+        # the measurements and aperture corrections.
+        measured_src_tables = []
+        for detector in detector_keys:
+            if detector not in state:
+                continue
+            detector_state = state[detector]
+            self.log.info("Starting finalizeCharacterization on detector ID %d.", detector)
+            src = src_dict[detector].get()
+            exposure = calexp_dict[detector].get()
+            footprints = SingleFrameMeasurementTask.getFootprintsFromCatalog(src)
+
+            # The stars used in the fit are identified by their source id
+            # (unique across the visit).
+            selected_src = detector_state.selected_src
+            selected_src['calib_psf_used'] = np.isin(
+                np.asarray(selected_src['id']), np.fromiter(fit.used_ids, dtype=np.int64),
+            )
+
+            try:
+                psf = self.make_detector_psf(
+                    fit.piff_result, detector, exposure, draw_size, detector_state.bbox,
+                )
+            except Exception as e:
+                self.log.exception('Failed to build the PSF for visit %d, detector %d: %s',
+                                   visit, detector, e)
+                psf = None
+
+            psf, ap_corr_map, measured_src = self.measure_and_ap_corr(
+                visit,
+                detector,
+                exposure,
+                footprints,
+                psf,
+                selected_src,
+                detector_state.measured_src,
+            )
+
+            if measured_src is not None:
+                self._add_detector_record(psf_ap_corr_cat, visit, detector, psf, ap_corr_map)
+
+                measured_src['visit'][:] = visit
+                measured_src['detector'][:] = detector
+
+                measured_src_tables.append(measured_src.asAstropy())
+            del exposure, src, footprints
+
+        if len(measured_src_tables) == 0:
+            raise pipeBase.NoWorkFound(f'No good sources found for any detectors in visit {visit}')
+        measured_src_table = astropy.table.vstack(measured_src_tables, join_type='exact')
 
         return pipeBase.Struct(
             psf_ap_corr_cat=psf_ap_corr_cat,

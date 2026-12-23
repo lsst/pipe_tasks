@@ -31,6 +31,7 @@ import lsst.utils.tests
 import lsst.afw.detection as afwDetection
 import lsst.afw.image as afwImage
 import lsst.afw.table as afwTable
+import lsst.pex.config as pexConfig
 import lsst.pipe.base as pipeBase
 
 from lsst.pipe.tasks.finalizeCharacterization import (
@@ -110,6 +111,77 @@ class MockFinalizeCharacterizationDetectorTask(FinalizeCharacterizationDetectorT
     ):
         """A mocked version of this method."""
         return _make_dummy_psf_and_ap_corr_map()
+
+
+def _make_dummy_selection():
+    """Make a dummy PSF candidate selection, with the flag column that the
+    full focal plane fit sets on the selected sources."""
+    schema = afwTable.SourceTable.makeMinimalSchema()
+    schema.addField("visit", type=np.int64, doc="Visit number for the sources.")
+    schema.addField("detector", type=np.int32, doc="Detector number for the sources.")
+    schema.addField("calib_psf_used", type="Flag", doc="Used in the PSF fit.")
+    selected_src = afwTable.SourceCatalog(schema)
+    selected_src.resize(10)
+    selected_src["id"] = np.arange(10)
+    measured_src = afwTable.SourceCatalog(schema)
+    measured_src.resize(10)
+    measured_src["id"] = np.arange(10)
+    return pipeBase.Struct(
+        selected_src=selected_src,
+        measured_src=measured_src,
+        psf_determiner_list=["dummy candidate"],
+        flag_key=None,
+    )
+
+
+class MockFinalizeCharacterizationFocalPlaneTask(FinalizeCharacterizationTask):
+    """A derived class which skips the initialization routines and mocks the
+    steps of the full focal plane PSF fit.
+    """
+    def __init__(self, **kwargs):
+        pipeBase.PipelineTask.__init__(self, **kwargs)
+
+        self.schema = afwTable.SourceTable.makeMinimalSchema()
+        self.aipsf_latent_dim = 0
+
+        self.makeSubtask('reserve_selection')
+        self.makeSubtask('source_selector')
+
+        self.piff_stars_detectors = []
+        self.fit_stars = None
+        self.psf_detectors = []
+
+    def select_psf_candidates(self, visit, detector, exposure, src,
+                              isolated_source_table, fgcm_standard_star_cat):
+        return _make_dummy_selection()
+
+    def make_piff_stars(self, exposure, psf_determiner_list, detector):
+        self.piff_stars_detectors.append(detector)
+        return pipeBase.Struct(
+            stars=[f"star {detector} {i}" for i in range(3)],
+            wcs=f"wcs {detector}",
+            scale=0.2,
+            drawSize=25,
+        )
+
+    def fit_psf_focal_plane(self, stars, wcs, scale, band):
+        self.fit_stars = list(stars)
+        self.fit_wcs = dict(wcs)
+        self.fit_scale = scale
+        # Pretend the sources 0, 1 and 2 were used in the fit.
+        return pipeBase.Struct(piff_result="piff result", used_ids={0, 1, 2})
+
+    def make_detector_psf(self, piff_result, detector, exposure, draw_size, bbox):
+        self.psf_detectors.append(detector)
+        psf, _, _ = _make_dummy_psf_and_ap_corr_map()
+        return psf
+
+    def measure_and_ap_corr(self, visit, detector, exposure, footprints, psf,
+                            selected_src, measured_src):
+        _, ap_corr_map, _ = _make_dummy_psf_and_ap_corr_map()
+        # Propagate the used flag as the real method does.
+        measured_src["calib_psf_used"] = selected_src["calib_psf_used"]
+        return psf, ap_corr_map, measured_src
 
 
 class FinalizeCharacterizationTestCase(lsst.utils.tests.TestCase):
@@ -397,6 +469,109 @@ class FinalizeCharacterizationTestCase(lsst.utils.tests.TestCase):
         table_len = len(results.output_table)
         np.testing.assert_array_equal(results.output_table["detector"][0: table_len // 2], detector0)
         np.testing.assert_array_equal(results.output_table["detector"][table_len // 2:], detector1)
+
+    def _make_focal_plane_config(self):
+        """Make a config for the full focal plane PSF fit."""
+        config = FinalizeCharacterizationConfig()
+        config.fitPsfOverFocalPlane = True
+        config.psf_determiner['piff'].modelType = 'aipsf'
+        # The checkpoint file is only read at run time.
+        config.psf_determiner['piff'].aipsfModelFile = 'dummy_checkpoint.pth'
+        config.psf_determiner['piff'].useCoordinates = 'field'
+        config.psf_determiner['piff'].useColor = False
+        config.psf_determiner['piff'].stampSize = 25
+        config.psf_determiner['piff'].modelSize = 25
+        config.psf_determiner['piff'].latentInterp = 'gp'
+        return config
+
+    def test_focal_plane_config_validation(self):
+        """Test the validation of the full focal plane PSF fit config."""
+        config = self._make_focal_plane_config()
+        config.validate()
+
+        config = self._make_focal_plane_config()
+        config.psf_determiner['piff'].useCoordinates = 'pixel'
+        with self.assertRaises(pexConfig.FieldValidationError):
+            config.validate()
+
+        config = self._make_focal_plane_config()
+        config.psf_determiner['piff'].modelType = 'pixelGrid'
+        config.psf_determiner['piff'].latentInterp = 'polynomial'
+        with self.assertRaises(pexConfig.FieldValidationError):
+            config.validate()
+
+        config = self._make_focal_plane_config()
+        config.psf_determiner = 'psfex'
+        with self.assertRaises(pexConfig.FieldValidationError):
+            config.validate()
+
+        # Not available for the per-detector task.
+        config_det = FinalizeCharacterizationDetectorConfig()
+        self.assertFalse(hasattr(config_det, 'fitPsfOverFocalPlane'))
+
+    def test_run_visit_focal_plane(self):
+        """Test the run method on a full visit with a single PSF fit."""
+        visit = 100
+        detector0 = 0
+        detector1 = 1
+        band = 'r'
+
+        task = MockFinalizeCharacterizationFocalPlaneTask(config=self._make_focal_plane_config())
+
+        isolated_star_cat_dict, isolated_star_source_dict, fgcm_cat = self._make_isocats(
+            visit=visit,
+            detectors=[detector0, detector1, detector1],
+        )
+
+        src0 = afwTable.SourceCatalog(afwTable.SourceTable.makeMinimalSchema())
+        src1 = afwTable.SourceCatalog(afwTable.SourceTable.makeMinimalSchema())
+        calexp0 = afwImage.ExposureF()
+        calexp1 = afwImage.ExposureF()
+
+        src_dict = {
+            detector0: pipeBase.InMemoryDatasetHandle(src0),
+            detector1: pipeBase.InMemoryDatasetHandle(src1),
+        }
+        calexp_dict = {
+            detector0: pipeBase.InMemoryDatasetHandle(calexp0),
+            detector1: pipeBase.InMemoryDatasetHandle(calexp1),
+        }
+
+        results = task.run(
+            visit,
+            band,
+            isolated_star_cat_dict,
+            isolated_star_source_dict,
+            src_dict,
+            calexp_dict,
+            fgcm_standard_star_dict=fgcm_cat,
+        )
+
+        # The stars of both detectors went into one fit, and each detector
+        # got a PSF from it.
+        self.assertEqual(task.piff_stars_detectors, [detector0, detector1])
+        self.assertEqual(len(task.fit_stars), 6)
+        self.assertEqual(set(task.fit_wcs.keys()), {detector0, detector1})
+        self.assertEqual(task.fit_scale, 0.2)
+        self.assertEqual(task.psf_detectors, [detector0, detector1])
+
+        # Get the dummy values.
+        psf, ap_corr_map, measured_src = _make_dummy_psf_and_ap_corr_map()
+
+        self.assertEqual(len(results.psf_ap_corr_cat), 2)
+        np.testing.assert_array_equal(results.psf_ap_corr_cat["id"], [detector0, detector1])
+        np.testing.assert_array_equal(results.psf_ap_corr_cat["visit"], visit)
+        for detector in [detector0, detector1]:
+            row = results.psf_ap_corr_cat.find(detector)
+            self.assertEqual(row.getPsf().getSigma(), psf.getSigma())
+            self.assertEqual(list(row.getApCorrMap()), list(ap_corr_map))
+        np.testing.assert_array_equal(results.output_table["visit"], visit)
+        table_len = len(results.output_table)
+        np.testing.assert_array_equal(results.output_table["detector"][0: table_len // 2], detector0)
+        np.testing.assert_array_equal(results.output_table["detector"][table_len // 2:], detector1)
+        # The used flag was set from the ids of the stars used in the fit.
+        np.testing.assert_array_equal(results.output_table["calib_psf_used"],
+                                      np.tile(np.arange(10) < 3, 2))
 
     def test_run_detectors(self):
         """Test the run method on individual detectors."""
