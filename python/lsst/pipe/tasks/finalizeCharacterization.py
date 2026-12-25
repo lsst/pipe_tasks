@@ -320,8 +320,6 @@ class FinalizeCharacterizationConfigBase(
 
         names = self.measurement.plugins['ext_convolved_ConvolvedFlux'].getAllResultNames()
         self.measure_ap_corr.allowFailure += names
-        names = self.measurement.plugins["ext_gaap_GaapFlux"].getAllGaapResultNames()
-        self.measure_ap_corr.allowFailure += names
 
 
 class FinalizeCharacterizationConfig(
