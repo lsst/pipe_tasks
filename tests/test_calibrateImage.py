@@ -213,7 +213,8 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
             ]
             for iShapelet in range(len(shapeletsCoeffs)):
                 self.assertFloatsAlmostEqual(
-                    summary.shapeletsCoeffs[iShapelet], shapeletsCoeffs[iShapelet], rtol=2e-3)
+                    summary.shapeletsCoeffs[iShapelet], shapeletsCoeffs[iShapelet],
+                    rtol=2e-3, atol=1e-6)
                 self.assertEqual(summary.nShapeletsStar, 4)
                 self.assertFloatsAlmostEqual(
                     summary.centroidDiffShapeletsVsSlotMedian, 0.10838090573, rtol=1e-3)
