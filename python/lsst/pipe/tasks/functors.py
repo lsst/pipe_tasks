@@ -2271,7 +2271,15 @@ class CorrelationIuvSky(MomentsIuvSky):
 
 
 class PositionAngleFromMoments(MomentsBase):
-    """Compute position angle relative to ra,dec frame, in degrees, from Ixx,Iyy,Ixy pixel moments."""
+    """Compute the angle of the major axis on the sky, in degrees, from Ixx,Iyy,Ixy pixel moments.
+
+    Notes
+    -----
+    The angle is measured from the direction of increasing right ascension
+    (east) through north, and lies between -90 and 90 degrees. The position
+    angle in the usual astronomical sense, east of north, is 90 degrees minus
+    this value.
+    """
     _defaultDataset = 'meas'
     name = "moments_theta"
     shortname = "moments_theta"
