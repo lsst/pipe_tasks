@@ -191,6 +191,47 @@ class ForcedPhotDetectorTaskTestCase(ForcedPhotometryTests, lsst.utils.tests.Tes
         self._check_results(catalog['calexp'], refTable)
         self._check_results(catalog['diff'], diaRefTable)
 
+    def testPixelsWithoutData(self):
+        """Test that pixels without data near a source do not change its flux.
+
+        The difference image has zeros in these pixels.
+        """
+        def run():
+            task = ForcedPhotDetectorTask()
+            refCat = task._makeMinimalSourceCatalogFromAstropy(self.refTable)
+            return task.run(
+                refCat,
+                np.arange((len(self.refTable)), dtype=np.int64),
+                self.data_id['visit'],
+                self.data_id['detector'],
+                self.exposure.wcs,
+                task._generateMeasCat(refCat),
+                task._generateMeasCat(refCat),
+                self.exposure,
+                self.diaExposure,
+                self.data_id['band'],
+            ).outputCatalog['diff']
+
+        complete = run()
+        # The hole begins two pixels from the center of the second source, and
+        # covers the whole first source.
+        for begin, end in ((62, 101), (0, 45)):
+            hole = np.s_[:, begin:end]
+            self.diaExposure.image.array[hole] = 0
+            self.diaExposure.mask.array[hole] |= self.diaExposure.mask.getPlaneBitMask("NO_DATA")
+        incomplete = run()
+
+        flux = incomplete["base_PsfFlux_instFlux"].iloc[1]
+        fluxErr = incomplete["base_PsfFlux_instFluxErr"].iloc[1]
+        self.assertFalse(incomplete["base_PsfFlux_flag"].iloc[1])
+        self.assertFalse(incomplete["base_PixelFlags_flag_nodataCenter"].iloc[1])
+        self.assertLess(abs(flux - complete["base_PsfFlux_instFlux"].iloc[1]), 3*fluxErr)
+        self.assertGreater(fluxErr, complete["base_PsfFlux_instFluxErr"].iloc[1])
+
+        self.assertTrue(incomplete["base_PsfFlux_flag"].iloc[0])
+        self.assertTrue(incomplete["base_PsfFlux_flag_noGoodPixels"].iloc[0])
+        self.assertTrue(np.isnan(incomplete["base_PsfFlux_instFlux"].iloc[0]))
+
     def testRunQuantum(self):
         """Test ForcedPhotDetectorTask.runQuantum."""
         config = ForcedPhotDetectorTask.ConfigClass()

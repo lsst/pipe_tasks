@@ -140,6 +140,12 @@ class ForcedPhotDetectorConfig(pipeBase.PipelineTaskConfig,
     )
     idGenerator = DetectorVisitIdGeneratorConfig.make_field()
 
+    def setDefaults(self):
+        super().setDefaults()
+        # Pixels without data are zero in the difference image, and must not be
+        # fitted as if they had been measured.
+        self.measurement.plugins["base_PsfFlux"].badMaskPlanes = ["NO_DATA"]
+
 
 class ForcedPhotDetectorTask(pipeBase.PipelineTask):
     """A pipeline task for performing forced photometry on CCD images."""
