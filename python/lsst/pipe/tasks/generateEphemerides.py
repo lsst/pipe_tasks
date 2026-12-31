@@ -51,7 +51,7 @@ from importlib import resources
 import os
 import pandas as pd
 from sqlite3 import connect as sqlite_connect
-from subprocess import Popen, PIPE
+from subprocess import Popen
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from time import sleep
@@ -389,7 +389,7 @@ class GenerateEphemeridesTask(PipelineTask):
                     from sorcha_cmdline.run import main
                     sys.exit(main())
                     """)]
-            proc = Popen(
+            self._runSorcha(
                 sorcha_run
                 + [
                     "-c", f"{tmpdirname}/eph.ini",
@@ -401,28 +401,8 @@ class GenerateEphemeridesTask(PipelineTask):
                     "--ar", f"{tmpdirname}/sorcha_cache/",
                     "-t", "sorcha_output",
                 ],
-                stdout=PIPE,
-                stderr=PIPE,
-                text=True
+                tmpdirname
             )
-            # As long as Sorcha is running, print its output or 'still running' messages
-            outfile = None
-            n_iter = 0
-            while proc.poll() is None:
-                sleep(self.config.loggingSleepTime)
-                n_iter += 1
-                if outfile is None:
-                    outfile = open(glob.glob(f'{tmpdirname}/sorcha_output*.log')[0], 'r')
-                new_text = outfile.read()
-                if len(new_text) > 0:
-                    self.log.info(new_text)
-                else:
-                    seconds_elapsed = n_iter * self.config.loggingSleepTime
-                    self.log.info(f"Sorcha is still running ({seconds_elapsed} seconds)")
-
-            stdout, stderr = proc.communicate()
-            self.log.info(f"Sorcha STDOUT:\n {stdout}")
-            self.log.info(f"Sorcha STDERR:\n {stderr}")
 
             eph_path = f'{tmpdirname}/sorcha_output.csv'
             if not os.path.exists(eph_path):
@@ -442,3 +422,49 @@ class GenerateEphemeridesTask(PipelineTask):
             if v not in perVisitSsObjects:
                 perVisitSsObjects[v] = ephemeris[:0]
         return Struct(ssObjects=perVisitSsObjects)
+
+    def _runSorcha(self, command, directory):
+        """Run Sorcha, and write its messages to the log.
+
+        Parameters
+        ----------
+        command : `list` [`str`]
+            Program and arguments.
+        directory : `str`
+            Directory in which Sorcha writes its files.
+
+        Raises
+        ------
+        RuntimeError
+            Raised if the exit status is not zero. Sorcha writes its output in
+            parts, so it can leave a file that lacks some of the objects.
+        """
+        # A pipe that is not read until the end can fill up and stop Sorcha.
+        with (open(f"{directory}/stdout.txt", "w+") as stdout,
+              open(f"{directory}/stderr.txt", "w+") as stderr):
+            proc = Popen(command, stdout=stdout, stderr=stderr, text=True)
+            # As long as Sorcha is running, print its output or 'still running' messages
+            outfile = None
+            n_iter = 0
+            while proc.poll() is None:
+                sleep(self.config.loggingSleepTime)
+                n_iter += 1
+                if outfile is None and (names := glob.glob(f"{directory}/sorcha_output*.log")):
+                    outfile = open(names[0], "r")
+                new_text = outfile.read() if outfile is not None else ""
+                if len(new_text) > 0:
+                    self.log.info(new_text)
+                else:
+                    seconds_elapsed = n_iter * self.config.loggingSleepTime
+                    self.log.info(f"Sorcha is still running ({seconds_elapsed} seconds)")
+            if outfile is not None:
+                outfile.close()
+
+            stdout.seek(0)
+            stderr.seek(0)
+            errors = stderr.read()
+            self.log.info(f"Sorcha STDOUT:\n {stdout.read()}")
+            self.log.info(f"Sorcha STDERR:\n {errors}")
+
+        if proc.returncode != 0:
+            raise RuntimeError(f"Sorcha ended with status {proc.returncode}: {errors[-2000:]}")
