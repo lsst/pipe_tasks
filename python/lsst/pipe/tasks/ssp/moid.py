@@ -6,6 +6,9 @@ from collections import namedtuple
 # Convert AU to km from astropy
 AU_KM = AU_CONST.to_value(u.km)
 
+# Distance in AU for directions in which an orbit has no point.
+FAR_AWAY_AU = 1e10
+
 
 EarthElements = namedtuple(
     "EarthElements",
@@ -186,20 +189,28 @@ class MOIDSolver:
         return Q
 
     @classmethod
-    def _make_orbit_params(cls, a_AU, e, inc, Om, om):
+    def _make_orbit_params(cls, a_AU, e, inc, Om, om, p_AU=None):
         """Return p in AU, rotation matrix Q."""
-        p = a_AU * (1 - e * e)  # AU
+        p = a_AU * (1 - e * e) if p_AU is None else p_AU  # AU
         Q = cls._make_rotation_matrix(inc, Om, om)
         return p, e, Q
 
     @staticmethod
     def _orbit_positions(p_AU, e, Q, f):
-        """Vectorized positions in AU."""
+        """Vectorized positions in AU.
+
+        Directions in which an open orbit has no point get a position far
+        outside of the Solar System.
+        """
         f = np.asarray(f)
         cf = np.cos(f)
         sf = np.sin(f)
 
-        r = p_AU / (1 + e * cf)  # AU
+        # The equation of the orbit gives negative distances beyond the
+        # asymptotes of a hyperbola. They belong to its other branch.
+        denominator = 1 + e * cf
+        r = np.full(f.shape, FAR_AWAY_AU)
+        np.divide(p_AU, denominator, out=r, where=denominator > p_AU / FAR_AWAY_AU)  # AU
 
         x_pf = r * cf
         y_pf = r * sf
@@ -310,12 +321,16 @@ class MOIDSolver:
     # Public API
     # ------------------------------------------------------------
 
-    def compute(self, el1, el2):
+    def compute(self, el1, el2, p2_AU=None):
         """
         Compute MOID and related quantities.
 
         el = (a_AU, e, inc_deg, Ω_deg, ω_deg)
-        Returns MOIDResult namedtuple.
+        p2_AU is the semilatus rectum of the second orbit. It is needed for a
+        parabolic orbit, whose semimajor axis is infinite, and calculated from
+        a_AU and e by default.
+        Returns MOIDResult namedtuple. All its values are NaN if an element of
+        an orbit is NaN.
         """
         a1, e1, i1d, O1d, w1d = el1
         a2, e2, i2d, O2d, w2d = el2
@@ -329,7 +344,10 @@ class MOIDSolver:
         w2 = np.deg2rad(w2d)
 
         p1, e1, Q1 = self._make_orbit_params(a1, e1, i1, O1, w1)
-        p2, e2, Q2 = self._make_orbit_params(a2, e2, i2, O2, w2)
+        p2, e2, Q2 = self._make_orbit_params(a2, e2, i2, O2, w2, p2_AU)
+
+        if np.isnan([p1, e1, *Q1.flat, p2, e2, *Q2.flat]).any():
+            return MOIDResult(*(np.nan,)*len(MOIDResult._fields))
 
         MOID_AU, f1_best, f2_best = self._moid_grid_search(p1, e1, Q1, p2, e2, Q2)
 
