@@ -30,6 +30,7 @@ import dataclasses
 import unittest
 
 import numpy as np
+import pandas as pd
 
 import lsst.afw.image
 from lsst.afw.geom import SkyWcs
@@ -145,11 +146,6 @@ class ForcedPhotometryTests:
             quantum=_MockQuantum(dataId=self.data_id),
             outputs={},
         )
-        self.inputs = {
-            "exposure": self.exposure,
-            "diaExposure": self.diaExposure,
-            "skyMap": _MockSkyMap(self.offsetWcs),
-        }
 
 
 class ForcedPhotDetectorTaskTestCase(ForcedPhotometryTests, lsst.utils.tests.TestCase):
@@ -232,8 +228,19 @@ class ForcedPhotDetectorTaskTestCase(ForcedPhotometryTests, lsst.utils.tests.Tes
         self.assertTrue(incomplete["base_PsfFlux_flag_noGoodPixels"].iloc[0])
         self.assertTrue(np.isnan(incomplete["base_PsfFlux_instFlux"].iloc[0]))
 
-    def testRunQuantum(self):
-        """Test ForcedPhotDetectorTask.runQuantum."""
+    def _runQuantum(self, inputs):
+        """Run a quantum with the given images.
+
+        Parameters
+        ----------
+        inputs : `dict` [`str`, `lsst.afw.image.ExposureF`]
+            Images, with the names of their connections.
+
+        Returns
+        -------
+        catalog : `pandas.DataFrame`
+            Output catalog.
+        """
         config = ForcedPhotDetectorTask.ConfigClass()
         config.idGenerator.packer.name = "observation"
         config.idGenerator.packer["observation"].n_detectors = 5
@@ -247,29 +254,32 @@ class ForcedPhotDetectorTaskTestCase(ForcedPhotometryTests, lsst.utils.tests.Tes
             get_init_input=None,
             init_outputs=init_outputs,
         )
-        self.inputs["refCat"] = [InMemoryDatasetHandle(self.refTable, storageClass="ArrowAstropy")]
-        exposure_dataset_type = pipeline_graph.dataset_types["visit_image"].dataset_type
-        dia_exposure_dataset_type = pipeline_graph.dataset_types["difference_image"].dataset_type
+        dataset_type_names = {"exposure": "visit_image", "diaExposure": "difference_image"}
+        refs = {}
+        for name in inputs:
+            # This particular runQuantum mostly just gets all inputs at
+            # once, but it does need one DatasetRef with a proper data ID.
+            dataset_type = pipeline_graph.dataset_types[dataset_type_names[name]].dataset_type
+            refs[name] = DatasetRef(
+                dataset_type,
+                self.quantum_context.quantum.dataId.subset(dataset_type.dimensions),
+                run="arbitrary",
+            )
         input_refs = _MockRefsStruct(
-            self.inputs,
             {
-                # This particular runQuantum mostly just gets all inputs at
-                # once, but it does need one DatasetRef with a proper data ID.
-                "exposure": DatasetRef(
-                    exposure_dataset_type,
-                    self.quantum_context.quantum.dataId.subset(exposure_dataset_type.dimensions),
-                    run="arbitrary",
-                ),
-                "diaExposure": DatasetRef(
-                    dia_exposure_dataset_type,
-                    self.quantum_context.quantum.dataId.subset(exposure_dataset_type.dimensions),
-                    run="arbitrary",
-                ),
-            }
+                "skyMap": _MockSkyMap(self.offsetWcs),
+                "refCat": [InMemoryDatasetHandle(self.refTable, storageClass="ArrowAstropy")],
+                **inputs,
+            },
+            refs,
         )
         output_refs = _MockRefsStruct({}, {})
         task.runQuantum(self.quantum_context, input_refs, output_refs)
-        catalog = output_refs._datasets["outputCatalog"]
+        return output_refs._datasets["outputCatalog"]
+
+    def testRunQuantum(self):
+        """Test ForcedPhotDetectorTask.runQuantum."""
+        catalog = self._runQuantum({"exposure": self.exposure, "diaExposure": self.diaExposure})
 
         for table, refCat in zip(
             (catalog["calexp"], catalog["diff"]),
@@ -284,6 +294,37 @@ class ForcedPhotDetectorTaskTestCase(ForcedPhotometryTests, lsst.utils.tests.Tes
             # match the original positions.
             self.assertFloatsNotEqual(table[f"{centroid_name}_x"], refCat['truth_x'])
             self.assertFloatsNotEqual(table[f"{centroid_name}_y"], refCat['truth_y'])
+
+    def testMissingDifferenceImage(self):
+        """Test that a visit image without a difference image is measured, and
+        that the columns for the difference image are flagged.
+        """
+        complete = self._runQuantum({"exposure": self.exposure, "diaExposure": self.diaExposure})
+        with self.assertLogs("lsst.ForcedPhotDetector", "WARNING") as logs:
+            incomplete = self._runQuantum({"exposure": self.exposure})
+        self.assertIn("No difference image", "\n".join(logs.output))
+
+        pd.testing.assert_frame_equal(incomplete["calexp"], complete["calexp"])
+
+        self.assertEqual(list(incomplete.columns), list(complete.columns))
+        diff = incomplete["diff"]
+        self.assertEqual(list(diff.dtypes), list(complete["diff"].dtypes))
+        for name in ("id", "coord_ra", "coord_dec", "visit", "detector", "band"):
+            np.testing.assert_array_equal(diff[name], complete["diff"][name])
+        for name in ("base_PsfFlux_instFlux", "base_PsfFlux_instFluxErr"):
+            self.assertTrue(np.isnan(diff[name]).all())
+        for name in ("base_PsfFlux_flag", "base_PixelFlags_flag_nodataCenter"):
+            self.assertTrue(diff[name].all())
+        self.assertFalse(diff["base_PixelFlags_flag_saturated"].any())
+
+    def testDifferenceImageIsOptional(self):
+        """Test that only the direct photometry can do without the difference
+        image.
+        """
+        for direct, minimum in ((True, 0), (False, 1)):
+            config = ForcedPhotDetectorTask.ConfigClass(doDirectPhotometry=direct)
+            connections = config.connections.ConnectionsClass(config=config)
+            self.assertEqual(connections.diaExposure.minimum, minimum)
 
 
 class MemoryTester(lsst.utils.tests.MemoryTestCase):

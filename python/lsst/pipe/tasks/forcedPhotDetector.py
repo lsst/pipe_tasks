@@ -19,6 +19,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import dataclasses
 import functools
 
 import astropy.table
@@ -49,7 +50,10 @@ class ForcedPhotDetectorConnections(PipelineTaskConnections,
         dimensions=["visit", "detector"],
     )
     diaExposure = cT.Input(
-        doc="Input difference image to perform photometry on.",
+        doc=(
+            "Input difference image to perform photometry on. "
+            "It may be missing if direct photometry is enabled."
+        ),
         name="difference_image",
         storageClass="ExposureF",
         dimensions=["visit", "detector"],
@@ -83,6 +87,9 @@ class ForcedPhotDetectorConnections(PipelineTaskConnections,
             del self.exposure
         if not config.doDifferencePhotometry:
             del self.diaExposure
+        elif config.doDirectPhotometry:
+            # A failed subtraction must not prevent the direct photometry.
+            self.diaExposure = dataclasses.replace(self.diaExposure, minimum=0)
 
 
 class ForcedPhotDetectorConfig(pipeBase.PipelineTaskConfig,
@@ -203,13 +210,13 @@ class ForcedPhotDetectorTask(pipeBase.PipelineTask):
         refCat = self._makeMinimalSourceCatalogFromAstropy(refTable)
 
         # Create the catalogs to hold measurements
+        imageRef = inputRefs.diaExposure if exposure is None else inputRefs.exposure
+        id_generator = self.config.idGenerator.apply(imageRef.dataId)
         if self.config.doDirectPhotometry:
-            id_generator = self.config.idGenerator.apply(inputRefs.exposure.dataId)
             directCat = self._generateMeasCat(refCat, idFactory=id_generator.make_table_id_factory())
         else:
             directCat = None
         if self.config.doDifferencePhotometry:
-            id_generator = self.config.idGenerator.apply(inputRefs.diaExposure.dataId)
             diffCat = self._generateMeasCat(refCat, idFactory=id_generator.make_table_id_factory())
         else:
             diffCat = None
@@ -271,7 +278,9 @@ class ForcedPhotDetectorTask(pipeBase.PipelineTask):
             Only required when `config.doDirectPhotometry` is True.
         diaExposure :
             Exposure for difference photometry.
-            Only required when `config.doDifferencePhotometry` is True.
+            Only required when `config.doDifferencePhotometry` is True and
+            `config.doDirectPhotometry` is False. If both are True and this is
+            `None`, the difference fluxes are NaN and flagged.
         band :
             Band for the observation.
         """
@@ -286,12 +295,17 @@ class ForcedPhotDetectorTask(pipeBase.PipelineTask):
             results["calexp"] = directCat
 
         if self.config.doDifferencePhotometry:
-            if diaExposure is None:
+            if diaExposure is None and not self.config.doDirectPhotometry:
                 raise ValueError("`diaExposure` must be provided for difference photometry.")
             if diffCat is None:
                 raise ValueError("`diffCat` must be provided for difference photometry.")
-            self.log.info("Running forced measurement on %s objects on difference image", len(refCat))
-            self._runForcedPhotometry(refCat, diffCat, diaExposure, refWcs)
+            if diaExposure is None:
+                self.log.warning("No difference image; flagging the difference fluxes of %s objects",
+                                 len(refCat))
+                self._flagWithoutImage(diffCat)
+            else:
+                self.log.info("Running forced measurement on %s objects on difference image", len(refCat))
+                self._runForcedPhotometry(refCat, diffCat, diaExposure, refWcs)
             results["diff"] = diffCat
 
         # Convert the astropy tables to pandas DataFrames and reindex them
@@ -312,6 +326,19 @@ class ForcedPhotDetectorTask(pipeBase.PipelineTask):
         # Join the DataFrames on the index (which is the object ID)
         outputCatalog = functools.reduce(lambda d1, d2: d1.join(d2), dfs)
         return pipeBase.Struct(outputCatalog=outputCatalog)
+
+    def _flagWithoutImage(self, measCat: lsst.afw.table.SourceCatalog) -> None:
+        """Flag all measurements in a catalog for which there is no image.
+
+        Parameters
+        ----------
+        measCat : `lsst.afw.table.SourceCatalog`
+            Catalog without measurements. The general failure flag of each
+            plugin and the flags for pixels without data are set in-place.
+        """
+        for name in measCat.schema.getNames():
+            if name.endswith(("_flag", "_flag_nodata", "_flag_nodataCenter")):
+                measCat[name] = True
 
     def _runForcedPhotometry(
         self,
