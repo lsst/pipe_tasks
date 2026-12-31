@@ -100,6 +100,21 @@ class SSObjectTestCase(lsst.utils.tests.TestCase):
         })
         self.diaSource["psfFluxErr"] = self.magErr/1.085736*self.diaSource["psfFlux"]
 
+    def testChi2OfClippedFit(self):
+        """Test that Chi2 is the sum over the sources that are in the fit."""
+        # One source of the first object is not in the fit because its flux
+        # is negative, and one because it is an outlier.
+        self.diaSource.loc[3, "psfFlux"] = -100.0
+        self.diaSource.loc[7, ["psfFlux", "psfFluxErr"]] *= 100
+        table = compute_ssobject(self.sssource, self.diaSource, None, fixedG12=self.slope, nSigmaClip=10.0)
+        for i, row in enumerate(table):
+            select = np.arange(len(self.mag))//12 == i
+            select[[3, 7]] = False
+            model = HG12_model(np.radians(self.sssource["phaseAngle"].to_numpy()), [row["r_H"], self.slope])
+            chi2 = np.sum(((self.mag - model)[select]/self.magErr)**2)
+            self.assertEqual(row["r_nObsUsed"], select.sum())
+            self.assertFloatsAlmostEqual(row["r_Chi2"], chi2, rtol=1e-4)
+
     def testObjectWithoutOrbit(self):
         """Test that everything that needs an orbit is NaN without one."""
         names = ("tisserand_J", "MOIDEarth", "MOIDEarthDeltaV", "MOIDEarthEclipticLongitude",

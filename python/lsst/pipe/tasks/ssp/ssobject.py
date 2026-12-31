@@ -111,7 +111,7 @@ def compute_ssobject_entry(
                     fixedG12=fixedG12, magSigmaFloor=magSigmaFloor,
                     nSigmaClip=nSigmaClip,
                 )
-                nDof = nBandObs - (1 if fixedG12 is not None else 2)
+                nDof = nobsv - (1 if fixedG12 is not None else 2)
                 # print(provID, band, H, G12, sigmaH, sigmaG12, covHG12,
                 #       chi2dof, nobsv)
 
