@@ -20,6 +20,9 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import unittest
+
+import numpy as np
+
 import lsst.utils.tests
 from lsst.pipe.tasks.ssp.moid import MOIDSolver, earth_orbit
 
@@ -113,6 +116,15 @@ class TestMOIDSolver(lsst.utils.tests.TestCase):
         # element epoch differences
         self.assertLess(result.MOID_AU, 0.005)
         self.assertGreater(result.MOID_AU, 0.0)
+
+    def testInvalidElements(self):
+        """Test that an orbit with an unknown element has no MOID."""
+        elements = (1.5, 0.3, 10.0, 20.0, 30.0)
+        for i in range(len(elements)):
+            with self.subTest(element=i):
+                invalid = elements[:i] + (np.nan,) + elements[i + 1:]
+                result = self.solver.compute(earth_orbit(60000.0), invalid)
+                self.assertTrue(np.all(np.isnan(result)), result)
 
     def testDeltaVPositive(self):
         """DeltaV should always be positive."""

@@ -28,6 +28,7 @@ import astropy.units as u
 import lsst.images.tests
 import lsst.utils.tests
 import numpy as np
+from astropy.coordinates import SkyCoord
 from astropy.table import Table
 from lsst.afw.cameraGeom import FOCAL_PLANE, PIXELS
 from lsst.afw.cameraGeom.testUtils import CameraWrapper
@@ -606,6 +607,18 @@ class ExtendedPsfSubtractionTestCase(lsst.utils.tests.TestCase):
             focal_plane_angle = cast(u.Quantity, candidate.star_info.focal_plane_angle)
             self.assertEqual(focal_plane_radius.to_value(u.mm), candidate_entry["radius_mm"])
             self.assertEqual(focal_plane_angle.to_value(u.rad), candidate_entry["angle_radians"])
+
+    def test_cutout_task_sky_projection(self):
+        """Test that the sky projection of a cutout is consistent with the
+        warping of its pixels.
+        """
+        # The star is at the origin of its cutout.
+        for candidate, candidate_entry in zip(
+            self.extended_psf_candidates, self.extended_psf_candidate_table, strict=True
+        ):
+            star = candidate.sky_projection.pixel_to_sky(x=0.0, y=0.0)
+            expected = SkyCoord(candidate_entry["coord_ra"], candidate_entry["coord_dec"], unit=u.deg)
+            self.assertLess(star.separation(expected).to_value(u.mas), 0.01)
 
     def test_stack_task_moffat_fitting(self):
         """Test Moffat fitting."""

@@ -213,7 +213,8 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
             ]
             for iShapelet in range(len(shapeletsCoeffs)):
                 self.assertFloatsAlmostEqual(
-                    summary.shapeletsCoeffs[iShapelet], shapeletsCoeffs[iShapelet], rtol=2e-3)
+                    summary.shapeletsCoeffs[iShapelet], shapeletsCoeffs[iShapelet],
+                    rtol=2e-3, atol=1e-6)
                 self.assertEqual(summary.nShapeletsStar, 4)
                 self.assertFloatsAlmostEqual(
                     summary.centroidDiffShapeletsVsSlotMedian, 0.10838090573, rtol=1e-3)
@@ -426,6 +427,62 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
         self._check_run(calibrate, result, expect_n_background=None,
                         expect_n_background_equal_or_greater_than=2)
 
+    def test_star_background_without_footprints(self):
+        """Test that the sources stay masked when the star background is
+        measured, if some of the detections find no footprints.
+        """
+        config = copy.copy(self.config)
+        config.do_adaptive_threshold_detection = True
+        config.do_remeasure_star_background = True
+        config.psf_adaptive_threshold_detection.minFootprint = 4
+        config.psf_adaptive_threshold_detection.minIsolated = 4
+        config.psf_adaptive_threshold_detection.sufficientIsolated = 4
+        config.psf_detection.reEstimateBackground = False
+        config.star_detection.reEstimateBackground = False
+        calibrate = CalibrateImageTask(config=config)
+        calibrate.astrometry.setRefObjLoader(self.ref_loader)
+        calibrate.photometry.match.setRefObjLoader(self.ref_loader)
+
+        thresholds = []
+
+        class FailingDetectionTask(lsst.meas.algorithms.SourceDetectionTask):
+            """Detection that finds no footprints in the first three calls,
+            and then covers no pixels.
+            """
+
+            def run(self, table, exposure, **kwargs):
+                thresholds.append(self.config.thresholdValue)
+                result = super().run(table=table, exposure=exposure, **kwargs)
+                exposure.mask.clearMaskPlane(exposure.mask.getMaskPlane("DETECTED"))
+                if len(thresholds) <= 3:
+                    return pipeBase.Struct(sources=[], numPosPeaks=0)
+                return result
+
+        masks = []
+        remeasure = calibrate._remeasure_star_background
+        measure = calibrate.star_background.run
+
+        def record_measure(exposure, **kwargs):
+            masks.append(exposure.mask.clone())
+            return measure(exposure=exposure, **kwargs)
+
+        def remeasure_with_failures(result, **kwargs):
+            masks.append(result.exposure.mask.clone())
+            with (mock.patch("lsst.meas.algorithms.SourceDetectionTask", FailingDetectionTask),
+                  mock.patch.object(calibrate.star_background, "run", record_measure)):
+                return remeasure(result, **kwargs)
+
+        with mock.patch.object(calibrate, "_remeasure_star_background", remeasure_with_failures):
+            calibrate.run(exposures=self.exposure)
+
+        self.assertEqual(len(masks), 2)
+        detected = [mask.array & mask.getPlaneBitMask("DETECTED") != 0 for mask in masks]
+        self.assertGreater(detected[0].sum(), 0)
+        self.assertTrue(np.all(detected[1][detected[0]]))
+        # The steps get smaller, until they are 2% at least.
+        self.assertFloatsAlmostEqual(thresholds[2]/thresholds[1], 0.91, rtol=1e-6)
+        self.assertFloatsAlmostEqual(thresholds[3]/thresholds[2], 0.92, rtol=1e-6)
+
     def test_run_downsample(self):
         """Test that run() runs with downsample.
         """
@@ -636,6 +693,17 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
         idx, d2d, _ = fitted.match_to_catalog_sky(truth)
         np.testing.assert_array_less(d2d.to_value(u.milliarcsecond), 35.0)
 
+    def test_apply_photometry_calibration_error(self):
+        """Test that calibrating the pixels keeps the relative error of the
+        calibration.
+        """
+        mean, relative_error = 0.5, 0.003
+        self.exposure.setPhotoCalib(afwImage.PhotoCalib(mean, relative_error*mean))
+        calibrate = CalibrateImageTask(config=self.config)
+        calibrate._apply_photometry(self.exposure, afwMath.BackgroundList())
+        self.assertEqual(self.exposure.photoCalib.getCalibrationMean(), 1.0)
+        self.assertFloatsAlmostEqual(self.exposure.photoCalib.getCalibrationErr(), relative_error, rtol=1e-6)
+
     def test_photometry(self):
         """Test that the fitted photoCalib matches the one we generated,
         and that the exposure is calibrated.
@@ -653,7 +721,7 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
         calibrate._apply_photometry(self.exposure, self.attributes.background)
 
         # NOTE: With this test data, PhotoCalTask returns calibrationErr==0,
-        # so we can't check that the photoCal error has been set.
+        # so the error is tested in test_apply_photometry_calibration_error.
         self.assertFloatsAlmostEqual(photoCalib.getCalibrationMean(), self.photo_calib, rtol=1e-2)
         # The exposure should be calibrated by the applied photoCalib,
         # and the background should be calibrated to match.

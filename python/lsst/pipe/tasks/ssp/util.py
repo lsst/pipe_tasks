@@ -389,7 +389,7 @@ def struct_to_parquet(
 A_JUP = 5.2044
 
 
-def tisserand_jupiter(a, e, inc_deg, a_j=A_JUP):
+def tisserand_jupiter(a, e, inc_deg, a_j=A_JUP, p=None):
     """
     Compute Tisserand parameter with respect to Jupiter.
 
@@ -403,6 +403,10 @@ def tisserand_jupiter(a, e, inc_deg, a_j=A_JUP):
         Inclination [degrees], typically to the ecliptic.
     a_j : float
         Semimajor axis of Jupiter [AU]. Default ~5.2044.
+    p : float or ndarray, optional
+        Semilatus rectum of the small body [AU]. It is needed for a parabolic
+        orbit, whose semimajor axis is infinite, and calculated from ``a`` and
+        ``e`` by default.
 
     Returns
     -------
@@ -410,7 +414,9 @@ def tisserand_jupiter(a, e, inc_deg, a_j=A_JUP):
         Tisserand parameter with respect to Jupiter.
     """
     inc_rad = np.deg2rad(inc_deg)
-    return (a_j / a) + 2.0 * np.cos(inc_rad) * np.sqrt((a / a_j) * (1.0 - e**2))
+    if p is None:
+        p = a * (1.0 - e**2)
+    return (a_j / a) + 2.0 * np.cos(inc_rad) * np.sqrt(p / a_j)
 
 
 def unpack(df, to_numpy=True):

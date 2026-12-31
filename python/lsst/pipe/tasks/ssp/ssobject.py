@@ -17,6 +17,12 @@ DIA_COLUMNS = [
 ]
 DIA_DTYPES = [int, float, float, float, float, str, float, float]
 
+# Columns of the SSObject table that are computed from the orbit.
+ORBIT_COLUMNS = [
+    "tisserand_J", "MOIDEarth", "MOIDEarthDeltaV", "MOIDEarthEclipticLongitude",
+    "MOIDEarthTrueAnomaly", "MOIDEarthTrueAnomalyObject",
+]
+
 
 def nJy_to_mag(f_njy):
     """
@@ -105,7 +111,7 @@ def compute_ssobject_entry(
                     fixedG12=fixedG12, magSigmaFloor=magSigmaFloor,
                     nSigmaClip=nSigmaClip,
                 )
-                nDof = nBandObs - (1 if fixedG12 is not None else 2)
+                nDof = nobsv - (1 if fixedG12 is not None else 2)
                 # print(provID, band, H, G12, sigmaH, sigmaG12, covHG12,
                 #       chi2dof, nobsv)
 
@@ -177,7 +183,7 @@ def compute_ssobject(
     - The function assumes 'sss' is large and avoids internal
       sorting/copying for efficiency.
     - Tisserand J and MOID are computed only for objects matching
-      designations in 'mpcorb'.
+      designations in 'mpcorb'. They are NaN for all others.
     - MOID computation uses a MOIDSolver for each matched object.
     """
 
@@ -218,6 +224,10 @@ def compute_ssobject(
     )
     util.group_by([sss], "ssObjectId", callback, out=obj)
 
+    # Objects without an orbit have no value in the columns that need one.
+    for name in ORBIT_COLUMNS:
+        obj[name] = np.nan
+
     #
     # compute columns that can be efficiently computed in a vector fashon
     #
@@ -239,14 +249,18 @@ def compute_ssobject(
         q, e, i, node, argperi, epoch_mjd = util.unpack(
             mpcorb["q e i node argperi epoch_mjd".split()].take(midx)
         )
-        a = q / (1.0 - e)
-        obj["tisserand_J"][oidx] = util.tisserand_jupiter(a, e, i)
+        # The semimajor axis of a parabolic orbit is infinite, but its
+        # semilatus rectum is not.
+        with np.errstate(divide="ignore"):
+            a = q / (1.0 - e)
+        p = q * (1.0 + e)
+        obj["tisserand_J"][oidx] = util.tisserand_jupiter(a, e, i, p=p)
 
         # MOID computation
         solver = MOIDSolver()
         for i, el_obj in enumerate(zip(a, e, i, node, argperi)):
             earth = earth_orbit(epoch_mjd[i])
-            (moid, deltaV, eclon, trueEarth, trueObject) = solver.compute(earth, el_obj)
+            (moid, deltaV, eclon, trueEarth, trueObject) = solver.compute(earth, el_obj, p2_AU=p[i])
             row = obj[oidx[i]]
             row["MOIDEarth"] = moid
             row["MOIDEarthDeltaV"] = deltaV

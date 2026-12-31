@@ -468,8 +468,10 @@ class ExtendedPsfCutoutTask(PipelineTask):
             if good_frac < self.config.min_area_fraction:
                 continue
 
-            # Define a WCS for the cutout consistent with the warping
-            cutout_wcs = makeModifiedWcs(pixels_to_cutout_frame, input_exposure.wcs, False)
+            # Define a WCS for the cutout consistent with the warping;
+            # makeModifiedWcs needs the transform from the new pixels to the
+            # old ones.
+            cutout_wcs = makeModifiedWcs(pixels_to_cutout_frame.inverted(), input_exposure.wcs, False)
             sky_projection = SkyProjection.from_legacy(cutout_wcs, GeneralFrame(unit=u.pixel))
 
             # Compute the kernel image of the PSF at the cutout center
