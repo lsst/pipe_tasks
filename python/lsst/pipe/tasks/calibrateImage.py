@@ -2187,9 +2187,9 @@ class CalibrateImageTask(pipeBase.PipelineTask):
 
         minFootprints = self.config.star_background_min_footprints
         maxIter = 40
+        nZeroEncountered = 0
         for nIter in range(maxIter):
             currentThresh = starBackgroundDetectionConfig.thresholdValue
-            nZeroEncountered = 0
             if nFootprintTemp == 0:
                 zeroFactor = min(0.98, 0.9 + 0.01*nZeroEncountered)
                 starBackgroundDetectionConfig.thresholdValue = zeroFactor*currentThresh
@@ -2200,6 +2200,7 @@ class CalibrateImageTask(pipeBase.PipelineTask):
                 table = afwTable.SourceTable.make(self.initial_stars_schema.schema)
                 tempDetections = starBackgroundDetectionTask.run(
                     table=table, exposure=result.exposure, clearMask=True)
+                result.exposure.mask |= dilatedMask
                 nFootprintTemp = len(tempDetections.sources)
                 minFootprints = max(self.config.star_background_min_footprints,
                                     int(self.config.star_background_peak_fraction*tempDetections.numPosPeaks))
