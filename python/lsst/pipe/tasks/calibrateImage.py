@@ -1876,8 +1876,10 @@ class CalibrateImageTask(pipeBase.PipelineTask):
         """
         photo_calib = exposure.getPhotoCalib()
         exposure.maskedImage = photo_calib.calibrateImage(exposure.maskedImage)
+        # The mean is now 1, so the error of the new PhotoCalib is the relative
+        # error of the one that was applied.
         identity = afwImage.PhotoCalib(1.0,
-                                       photo_calib.getCalibrationErr(),
+                                       photo_calib.getCalibrationErr()/photo_calib.getCalibrationMean(),
                                        bbox=exposure.getBBox())
         exposure.setPhotoCalib(identity)
         exposure.metadata["BUNIT"] = "nJy"

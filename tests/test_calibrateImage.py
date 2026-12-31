@@ -637,6 +637,17 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
         idx, d2d, _ = fitted.match_to_catalog_sky(truth)
         np.testing.assert_array_less(d2d.to_value(u.milliarcsecond), 35.0)
 
+    def test_apply_photometry_calibration_error(self):
+        """Test that calibrating the pixels keeps the relative error of the
+        calibration.
+        """
+        mean, relative_error = 0.5, 0.003
+        self.exposure.setPhotoCalib(afwImage.PhotoCalib(mean, relative_error*mean))
+        calibrate = CalibrateImageTask(config=self.config)
+        calibrate._apply_photometry(self.exposure, afwMath.BackgroundList())
+        self.assertEqual(self.exposure.photoCalib.getCalibrationMean(), 1.0)
+        self.assertFloatsAlmostEqual(self.exposure.photoCalib.getCalibrationErr(), relative_error, rtol=1e-6)
+
     def test_photometry(self):
         """Test that the fitted photoCalib matches the one we generated,
         and that the exposure is calibrated.
@@ -654,7 +665,7 @@ class CalibrateImageTaskTests(lsst.utils.tests.TestCase):
         calibrate._apply_photometry(self.exposure, self.attributes.background)
 
         # NOTE: With this test data, PhotoCalTask returns calibrationErr==0,
-        # so we can't check that the photoCal error has been set.
+        # so the error is tested in test_apply_photometry_calibration_error.
         self.assertFloatsAlmostEqual(photoCalib.getCalibrationMean(), self.photo_calib, rtol=1e-2)
         # The exposure should be calibrated by the applied photoCalib,
         # and the background should be calibrated to match.
