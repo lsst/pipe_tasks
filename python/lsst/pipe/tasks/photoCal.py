@@ -246,6 +246,8 @@ class PhotoCalTask(pipeBase.Task):
                 ``magErr`` is what is later used to determine the zero point (`np.array`).
             ``refFluxFieldList``
                 A list of field names of the reference catalog used for fluxes (1 or 2 strings) (`list`).
+            ``good``
+                Whether each match has finite magnitudes and is in the other arrays (`np.array`).
         """
         srcInstFluxArr = np.array([m.second.get(sourceKeys.instFlux) for m in matches])
         srcInstFluxErrArr = np.array([m.second.get(sourceKeys.instFluxErr) for m in matches])
@@ -326,6 +328,7 @@ class PhotoCalTask(pipeBase.Task):
             srcMagErr=srcMagErrArr[good],
             refMagErr=refMagErrArr[good],
             refFluxFieldList=fluxFieldList,
+            good=good,
         )
 
     @timeMethod
@@ -420,9 +423,6 @@ class PhotoCalTask(pipeBase.Task):
             matches = [mm for mm, use in zip(matches, reserveResults.use) if use]
         if len(matches) == 0:
             raise MatcherFailure("No matches to use for photocal.")
-        if self.usedKey is not None:
-            for mm in matches:
-                mm.second.set(self.usedKey, True)
 
         # Prepare for fitting
         sourceKeys = self.getSourceKeys(matches[0].second.schema)
@@ -431,6 +431,9 @@ class PhotoCalTask(pipeBase.Task):
         # Fit for zeropoint
         r = self.getZeroPoint(arrays.srcMag, arrays.refMag, arrays.magErr)
         self.log.info("Magnitude zero point: %f +/- %f from %d stars", r.zp, r.sigma, r.ngood)
+        if self.usedKey is not None:
+            for index in np.flatnonzero(arrays.good)[r.used]:
+                matches[index].second.set(self.usedKey, True)
 
         # Prepare the results
         flux0 = 10**(0.4*r.zp)  # Flux of mag=0 star
@@ -489,6 +492,8 @@ class PhotoCalTask(pipeBase.Task):
                 Standard deviation of fit of photometric zero point (mag, `float`).
             ``ngood``
                 Number of sources used to fit photometric zero point (`int`).
+            ``used``
+                Whether each source was used to fit the photometric zero point, and not clipped (`np.array`).
 
         Notes
         -----
@@ -518,6 +523,9 @@ class PhotoCalTask(pipeBase.Task):
                               if (not np.isnan(dmag[i]) and not np.isnan(dmagErr[i]))])
         dmag = dmag[ind_noNan]
         dmagErr = dmagErr[ind_noNan]
+        # Positions in the input arrays.
+        indices = indArr[ind_noNan]
+        used = np.zeros(len(src), dtype=bool)
 
         IQ_TO_STDEV = 0.741301109252802    # 1 sigma in units of interquartile (assume Gaussian)
 
@@ -663,10 +671,12 @@ class PhotoCalTask(pipeBase.Task):
 
                 self.log.warning(msg)
 
+                used[indices] = True
                 return pipeBase.Struct(
                     zp=center,
                     sigma=sig,
-                    ngood=len(dmag))
+                    ngood=len(dmag),
+                    used=used)
             elif ngood == old_ngood:
                 break
 
@@ -679,8 +689,10 @@ class PhotoCalTask(pipeBase.Task):
         dmagErr = dmagErr[good]
         zp, weightSum = np.average(dmag, weights=1/dmagErr**2, returned=True)
         sigma = np.sqrt(1.0/weightSum)
+        used[indices[good]] = True
         return pipeBase.Struct(
             zp=zp,
             sigma=sigma,
             ngood=len(dmag),
+            used=used,
         )

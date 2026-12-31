@@ -144,7 +144,7 @@ class PhotoCalTest(unittest.TestCase):
         cat.extend(self.srcCat, mapper=mapper)
 
         # test that by default, no stars are reserved and all used are candidates
-        task.run(exposure=self.exposure, sourceCat=cat)
+        result = task.run(exposure=self.exposure, sourceCat=cat)
         used = 0
         for source in cat:
             if source.get("calib_photometry_used"):
@@ -152,6 +152,17 @@ class PhotoCalTest(unittest.TestCase):
             self.assertFalse(source.get("calib_photometry_reserved"))
         # test that some are actually used
         self.assertGreater(used, 0)
+
+        # test that stars that were clipped from the fit are not flagged
+        self.assertEqual(used, result.ngood)
+        self.assertLess(used, len(result.matches))
+        residuals = {True: [], False: []}
+        refFluxKey = result.matches[0].first.schema.find(result.arrays.refFluxFieldList[0]).key
+        for match in result.matches:
+            magnitude = result.photoCalib.instFluxToMagnitude(match.second.getPsfInstFlux())
+            refMagnitude = u.Quantity(match.first.get(refFluxKey), u.nJy).to_value(u.ABmag)
+            residuals[match.second.get("calib_photometry_used")].append(abs(magnitude - refMagnitude))
+        self.assertLess(max(residuals[True]), 1.1*min(residuals[False]))
 
     def testZeroPoint(self):
         """ Test to see if we can compute a photometric zeropoint given a reference task"""
